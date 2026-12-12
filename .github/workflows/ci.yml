@@ -15,8 +15,6 @@ jobs:
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 10
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -27,14 +25,15 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # Workspace consumers import the JS and type declarations emitted in dist/.
+      - name: Build all packages and Web UI
+        run: pnpm build
+
       - name: Typecheck
         run: pnpm typecheck
 
       - name: Run unit and integration tests
         run: pnpm test
-
-      - name: Build all packages and Web UI
-        run: pnpm build
 
       - name: Smoke test CLI against demo workspace
         run: |
