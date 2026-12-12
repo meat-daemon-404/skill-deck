@@ -52,38 +52,28 @@ function parseArgs(argv: string[]): ParsedArgs {
   const command = argv[0] && !argv[0].startsWith('-') ? argv[0] : 'help';
   const rest = command === 'help' && argv[0]?.startsWith('-') ? argv : argv.slice(1);
   const positionals: string[] = [];
-  const flags: Record<string, string | boolean | string[]> = {};
+  const flags: ParsedArgs['flags'] = {};
+  const paths: string[] = [];
 
   for (let i = 0; i < rest.length; i += 1) {
     const token = rest[i]!;
     if (token.startsWith('--')) {
       const eqIdx = token.indexOf('=');
+      const key = token.slice(2, eqIdx > 2 ? eqIdx : undefined);
+      const next = rest[i + 1];
+      let value: string | undefined;
       if (eqIdx > 2) {
-        const key = token.slice(2, eqIdx);
-        const val = token.slice(eqIdx + 1);
-        if (key === 'path') {
-          const existing = Array.isArray(flags[key]) ? (flags[key] as string[]) : [];
-          existing.push(val);
-          flags[key] = existing;
-        } else {
-          flags[key] = val;
-        }
-        continue;
+        value = token.slice(eqIdx + 1);
+      } else if (VALUE_FLAGS.has(key) && next && !next.startsWith('--') && next !== '-h') {
+        value = next;
+        i += 1;
       }
 
-      const key = token.slice(2);
-      const next = rest[i + 1];
-      if (VALUE_FLAGS.has(key) && next && !next.startsWith('--')) {
-        if (key === 'path') {
-          const existing = Array.isArray(flags[key]) ? (flags[key] as string[]) : [];
-          existing.push(next);
-          flags[key] = existing;
-        } else {
-          flags[key] = next;
-        }
-        i += 1;
+      if (key === 'path') {
+        // Keep every occurrence, including missing values, until we can check for --help.
+        paths.push(value ?? '');
       } else {
-        flags[key] = true;
+        flags[key] = value ?? true;
       }
     } else if (token === '-h') {
       flags.help = true;
@@ -92,20 +82,21 @@ function parseArgs(argv: string[]): ParsedArgs {
     }
   }
 
+  if (paths.length > 0) {
+    if (command !== 'help' && !flags.help && paths.some((p) => !p.trim())) {
+      throw new Error('Error: --path requires a non-empty path, e.g. --path ./skills');
+    }
+    flags.path = paths;
+  }
+
   return { command, positionals, flags };
 }
 
 function buildScanOptionsFromFlags(flags: ParsedArgs['flags']): ScanOptions {
-  const customPaths = Array.isArray(flags.path)
-    ? flags.path
-    : typeof flags.path === 'string'
-      ? [flags.path]
-      : undefined;
-
-  if (customPaths && customPaths.length > 0) {
+  if (Array.isArray(flags.path)) {
     return {
       mode: 'custom',
-      paths: customPaths,
+      paths: flags.path,
       conflictThreshold: flags.threshold ? Number(flags.threshold) : undefined,
       startupBudgetLimit: flags.limit ? Number(flags.limit) : undefined,
     };
