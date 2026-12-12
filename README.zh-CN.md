@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white)](https://github.com/meat-daemon-404/skill-deck)
-[![Tests](https://img.shields.io/badge/Vitest-197%2F197_Passing-2ea44f)](https://github.com/meat-daemon-404/skill-deck)
+[![CI](https://github.com/meat-daemon-404/skill-deck/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/meat-daemon-404/skill-deck/actions/workflows/ci.yml)
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
@@ -12,7 +12,7 @@
 
 1. **事务级跨平台技能保险库（`packages/core/src/vault.ts`）**
    - 支持跨 7 大本地智能体平台的技能原子安装、软链/镜像同步、快照回滚与配置漂移检测。
-2. **MCP 聚合网关与成本守卫（`packages/core/src/gateway.ts`）**
+2. **MCP 聚合网关与成本守卫（`packages/hub/src/hub.ts`）**
    - 将多个上游 MCP Server 聚合为单一本地入口，提供工具级延迟遥测、Schema 去重与 Token 预算护栏。
 3. **原生集成 `agent-immune` v3.0.0 双层免疫护盾（`packages/core/src/agent-immune-bridge.ts`）**
    - **7 大平台免疫库自动发现与联邦**：自动定位并联邦合并 DSH、Claude Code、Cursor、Codex、ZCode、Windsurf 与 Gemini CLI 的 SQLite 抗体库（`discoverAgentImmuneStores`、`federateAgentImmuneRules`）。
@@ -21,16 +21,15 @@
 
 ## 快速开始
 
+使用 Node.js 22 和根目录 `package.json` 指定的 pnpm 版本。先构建各工作区包，再检查类型和运行测试。
+
 ```bash
 git clone https://github.com/meat-daemon-404/skill-deck.git
 cd skill-deck
-npm install
-
-# 运行全部 14 个测试套件共 197 项 Vitest 测试
-npm test
-
-# 构建全部工作区包
-npm run build
+pnpm install --frozen-lockfile
+pnpm build
+pnpm typecheck
+pnpm test
 ```
 
 ## 许可证
