@@ -456,6 +456,17 @@ async function main(): Promise<void> {
     const bundle = exportBundle(target, report.skills, report.mcpServers);
     if (typeof flags.out === 'string' && flags.out.trim().length > 0) {
       const outDir = path.resolve(flags.out);
+      // Distinct sources can normalize to the same filename. Preflight the whole
+      // bundle so even the first write (e.g. a plugin manifest) cannot clobber data.
+      const seen = new Set<string>();
+      for (const { relativePath } of bundle.files) {
+        if (seen.has(relativePath)) {
+          throw new Error(
+            `Error: Duplicate export path: ${relativePath}. Rename the conflicting skills or use --target portable-json.`,
+          );
+        }
+        seen.add(relativePath);
+      }
       for (const file of bundle.files) {
         const dest = path.join(outDir, file.relativePath);
         fs.mkdirSync(path.dirname(dest), { recursive: true });
