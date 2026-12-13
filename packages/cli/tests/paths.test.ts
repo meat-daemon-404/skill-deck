@@ -63,6 +63,41 @@ describe('CLI --path', () => {
     expect(fs.existsSync(path.join(cwd, 'bundle'))).toBe(false);
   });
 
+  it('keeps the previous bundle when one requested source no longer exists', () => {
+    const args = ['export', '--path=first', '--target=portable-json', '--out=archive', '--json'];
+    expect(run(...args, '--path', 'second path').status).toBe(0);
+    const archive = path.join(cwd, 'archive', 'skilldeck-bundle.json');
+    const previous = fs.readFileSync(archive, 'utf8');
+    expect(JSON.parse(previous).skills).toHaveLength(2);
+
+    const result = run(...args, '--path', 'unavailable');
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('--path');
+    expect(result.stderr).toContain('unavailable');
+    expect(fs.readFileSync(archive, 'utf8')).toBe(previous);
+  });
+
+  it('does not create an empty plugin for a nonexistent input', () => {
+    const result = run('export', '--path=absent', '--target=antigravity', '--out=plugin');
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(fs.existsSync(path.join(cwd, 'plugin'))).toBe(false);
+  });
+
+  it('rejects incomplete previews even if a later source exists', () => {
+    const result = run('export', '--path=unavailable', '--path=first', '--json');
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('unavailable');
+  });
+
+  it('does not require every optional default directory for export', () => {
+    const result = run('export', '--target=portable-json', '--json');
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout).skillCount).toBe(1);
+  });
+
   it('keeps both path syntaxes and scans only the specified skills', () => {
     const result = run('scan', '--path', 'first', '--path=second path', '--json');
     expect(result.status).toBe(0);

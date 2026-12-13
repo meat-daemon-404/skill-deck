@@ -459,6 +459,11 @@ async function main(): Promise<void> {
   }
 
   if (command === 'export') {
+    // Default scan roots are optional, but silently skipping a requested source can replace a complete bundle.
+    if (report.mode === 'custom') {
+      const missing = report.scannedSources.find((source) => !source.exists);
+      if (missing) throw new Error(`Error: Cannot access export --path: ${missing.rootPath}`);
+    }
     const target = (typeof flags.target === 'string' ? flags.target : 'claude-code') as ExportTarget;
     const bundle = exportBundle(target, report.skills, report.mcpServers);
     if (typeof flags.out === 'string') {
