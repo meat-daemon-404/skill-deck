@@ -82,6 +82,59 @@ describe('CLI --path', () => {
   });
 });
 
+describe('CLI export --out', () => {
+  const args = ['export', '--path=source', '--target=portable-json'];
+  const filename = 'skilldeck-bundle.json';
+
+  beforeAll(() => {
+    writeSkill(path.join(cwd, 'source'), 'example');
+  });
+
+  const invalidOutputs = [
+    ['--out'],
+    ['--out', '--json'],
+    ['--out', ''],
+    ['--out='],
+    ['--out', '   '],
+    ['--out=\t'],
+    ['--out=unwanted', '--out'],
+    ['--out', '--out', 'unwanted'],
+    ['--out=', '--out=unwanted', '--json'],
+  ].map((out) => ({ out }));
+
+  it.each(invalidOutputs)('rejects any missing or blank destination: $out', ({ out }) => {
+    const result = run(...args, ...out);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('--out');
+    expect(fs.existsSync(path.join(cwd, 'unwanted'))).toBe(false);
+    expect(fs.existsSync(path.join(cwd, filename))).toBe(false);
+  });
+
+  it.each(['--help', '-h'])('keeps %s available with an incomplete --out', (help) => {
+    const result = run(...args, '--out', help);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('USAGE');
+  });
+
+  it('allows a summary or JSON preview when --out is omitted', () => {
+    const summary = run(...args);
+    expect(summary.status).toBe(0);
+    expect(summary.stdout).toContain('portable-json');
+    const preview = run(...args, '--json');
+    expect(preview.status).toBe(0);
+    expect(JSON.parse(preview.stdout).files).toMatchObject([{ relativePath: filename }]);
+    expect(fs.existsSync(path.join(cwd, filename))).toBe(false);
+  });
+
+  it('keeps the last destination when all supplied values are valid', () => {
+    const result = run(...args, '--out=unused', '--out', 'final folder');
+    expect(result.status).toBe(0);
+    expect(fs.existsSync(path.join(cwd, 'unused'))).toBe(false);
+    expect(fs.existsSync(path.join(cwd, 'final folder', filename))).toBe(true);
+  });
+});
+
 describe('CLI export output collisions', () => {
   beforeAll(() => {
     writeSkill(path.join(cwd, 'left'), 'shared');

@@ -54,6 +54,7 @@ function parseArgs(argv: string[]): ParsedArgs {
   const positionals: string[] = [];
   const flags: ParsedArgs['flags'] = {};
   const paths: string[] = [];
+  let missingOut = false;
 
   for (let i = 0; i < rest.length; i += 1) {
     const token = rest[i]!;
@@ -73,6 +74,8 @@ function parseArgs(argv: string[]): ParsedArgs {
         // Keep every occurrence, including missing values, until we can check for --help.
         paths.push(value ?? '');
       } else {
+        // A later destination must not hide an earlier incomplete --out.
+        if (key === 'out' && !value?.trim()) missingOut = true;
         flags[key] = value ?? true;
       }
     } else if (token === '-h') {
@@ -87,6 +90,9 @@ function parseArgs(argv: string[]): ParsedArgs {
       throw new Error('Error: --path requires a non-empty path, e.g. --path ./skills');
     }
     flags.path = paths;
+  }
+  if (command === 'export' && !flags.help && missingOut) {
+    throw new Error('Error: --out requires a non-empty directory, e.g. --out ./bundle. Omit --out for a preview.');
   }
 
   return { command, positionals, flags };
@@ -137,6 +143,7 @@ ${c.bold('COMMANDS')}
   run "<goal>"          Plan and run a SuperAgent workflow under Agent-Immune guardrails
   hub                   Start the real stdio MCP Aggregation Gateway (Meta-Server)
   export                Export sanitized cross-platform bundle (secrets stripped)
+    --out <dir>         Write files to this directory; omit for a preview
   serve                 Launch the local REST API + bilingual Web Control Tower
 
 ${c.bold('COMMON OPTIONS')}
@@ -454,7 +461,7 @@ async function main(): Promise<void> {
   if (command === 'export') {
     const target = (typeof flags.target === 'string' ? flags.target : 'claude-code') as ExportTarget;
     const bundle = exportBundle(target, report.skills, report.mcpServers);
-    if (typeof flags.out === 'string' && flags.out.trim().length > 0) {
+    if (typeof flags.out === 'string') {
       const outDir = path.resolve(flags.out);
       // Distinct sources can normalize to the same filename. Preflight the whole
       // bundle so even the first write (e.g. a plugin manifest) cannot clobber data.
