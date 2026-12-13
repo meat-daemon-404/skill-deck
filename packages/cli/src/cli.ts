@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import fs from 'node:fs';
 import path from 'node:path';
 import {
   analyzeWorkspaceAsync,
@@ -19,6 +18,7 @@ import {
   resolveDefaultDemoWorkspace,
   startSkillDeckServer,
 } from '@skilldeck/server';
+import { writeExportFiles } from './write-export.js';
 
 const useColor = !process.env.NO_COLOR && process.stdout.isTTY;
 const c = {
@@ -474,11 +474,7 @@ async function main(): Promise<void> {
         }
         seen.add(relativePath);
       }
-      for (const file of bundle.files) {
-        const dest = path.join(outDir, file.relativePath);
-        fs.mkdirSync(path.dirname(dest), { recursive: true });
-        fs.writeFileSync(dest, file.content, 'utf8');
-      }
+      writeExportFiles(outDir, bundle.files);
     }
     if (asJson) {
       console.log(JSON.stringify(bundle, null, 2));

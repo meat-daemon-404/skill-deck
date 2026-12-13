@@ -82,6 +82,120 @@ describe('CLI --path', () => {
   });
 });
 
+describe('CLI export writes', () => {
+  it.each(['selected-root', 'missing-child'])('accepts a directory alias in --out: %s', (kind) => {
+    const source = path.join(cwd, `${kind}-source`);
+    const actual = path.join(cwd, `${kind}-actual`);
+    const alias = path.join(cwd, `${kind}-alias`);
+    const tail = kind === 'selected-root' ? '' : 'new/bundle';
+    writeSkill(source, 'alpha');
+    fs.mkdirSync(actual);
+    fs.symlinkSync(actual, alias, 'junction');
+    const result = run('export', '--path', source, '--out', path.join(alias, tail), '--target=antigravity');
+    expect(result.status).toBe(0);
+    expect(fs.lstatSync(alias).isSymbolicLink()).toBe(true);
+    expect(fs.readdirSync(path.join(actual, tail)).sort()).toEqual(['plugin.json', 'skills']);
+    expect(fs.readFileSync(path.join(actual, tail, 'skills', 'alpha', 'SKILL.md'), 'utf8')).toContain('Example.');
+  });
+
+  it('does not follow links inside the generated bundle', () => {
+    const source = path.join(cwd, 'linked-source');
+    const out = path.join(cwd, 'linked-output');
+    const other = path.join(cwd, 'linked-folder');
+    writeSkill(source, 'alpha');
+    fs.mkdirSync(out);
+    fs.mkdirSync(other);
+    fs.symlinkSync(other, path.join(out, 'skills'), 'junction');
+    const result = run('export', '--path', source, '--out', out, '--target=antigravity');
+    expect(result.status).toBe(1);
+    expect(fs.readdirSync(other)).toEqual([]);
+    expect(fs.readdirSync(out)).toEqual(['skills']);
+  });
+
+  it('keeps the previous plugin intact when a later skill path is a directory', () => {
+    const source = path.join(cwd, 'plugin-source');
+    const out = path.join(cwd, 'plugin-output');
+    const args = ['export', '--path', source, '--out', out, '--target=antigravity', '--json'];
+    writeSkill(source, 'alpha');
+    expect(run(...args).status).toBe(0);
+    const manifest = path.join(out, 'plugin.json');
+    const alpha = path.join(out, 'skills', 'alpha', 'SKILL.md');
+    const original = [fs.readFileSync(manifest), fs.readFileSync(alpha)];
+
+    fs.appendFileSync(path.join(source, 'alpha', 'SKILL.md'), 'Revised alpha.\n');
+    writeSkill(source, 'beta');
+    const blocked = path.join(out, 'skills', 'beta', 'SKILL.md');
+    fs.mkdirSync(blocked, { recursive: true });
+    fs.writeFileSync(path.join(blocked, 'note'), 'Keep me.');
+    const result = run(...args);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('beta');
+    expect([fs.readFileSync(manifest), fs.readFileSync(alpha)]).toEqual(original);
+    expect(fs.readFileSync(path.join(blocked, 'note'), 'utf8')).toBe('Keep me.');
+    expect(fs.readdirSync(out).sort()).toEqual(['plugin.json', 'skills']);
+  });
+
+  it('leaves no partial files when a later parent is not a directory', () => {
+    const source = path.join(cwd, 'blocked-source');
+    const out = path.join(cwd, 'blocked-output');
+    writeSkill(source, 'alpha');
+    writeSkill(source, 'beta');
+    fs.mkdirSync(path.join(out, 'skills'), { recursive: true });
+    fs.writeFileSync(path.join(out, 'skills', 'beta'), 'Existing file.');
+    const result = run('export', '--path', source, '--out', out, '--target=antigravity');
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(fs.readdirSync(out)).toEqual(['skills']);
+    expect(fs.readdirSync(path.join(out, 'skills'))).toEqual(['beta']);
+    expect(fs.readFileSync(path.join(out, 'skills', 'beta'), 'utf8')).toBe('Existing file.');
+  });
+
+  it('rolls back replaced and newly added files when publishing the manifest fails', () => {
+    const source = path.join(cwd, 'retry-source');
+    const out = path.join(cwd, 'retry-output');
+    const args = ['export', '--path', source, '--out', out, '--target=antigravity'];
+    writeSkill(source, 'alpha');
+    expect(run(...args).status).toBe(0);
+    const alpha = path.join(out, 'skills', 'alpha', 'SKILL.md');
+    const manifest = path.join(out, 'plugin.json');
+    if (process.platform !== 'win32') fs.chmodSync(alpha, 0o660);
+    const previous = [fs.readFileSync(alpha), fs.readFileSync(manifest)];
+    fs.appendFileSync(path.join(source, 'alpha', 'SKILL.md'), 'Updated.\n');
+    writeSkill(source, 'beta');
+
+    // A one-off local I/O fault after both skills are visible, in this child only.
+    const fault = path.join(root, 'busy-manifest.mjs');
+    fs.writeFileSync(fault, `
+      import fs from 'node:fs';
+      import path from 'node:path';
+      const rename = fs.renameSync;
+      fs.renameSync = (from, to) => {
+        if (path.basename(to) === 'plugin.json' &&
+            fs.existsSync(path.join(path.dirname(to), 'skills', 'beta', 'SKILL.md'))) {
+          throw new Error('Manifest busy');
+        }
+        return rename(from, to);
+      };
+    `);
+    const result = spawnSync(process.execPath, ['--import', fault, cli, ...args], {
+      cwd,
+      env: { HOME: home, USERPROFILE: home, NO_COLOR: '1' },
+      encoding: 'utf8',
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Manifest busy');
+    expect([fs.readFileSync(alpha), fs.readFileSync(manifest)]).toEqual(previous);
+    expect(fs.readdirSync(path.join(out, 'skills'))).toEqual(['alpha']);
+    expect(fs.readdirSync(out).sort()).toEqual(['plugin.json', 'skills']);
+
+    expect(run(...args).status).toBe(0);
+    expect(fs.readFileSync(alpha, 'utf8')).toContain('Updated.');
+    if (process.platform !== 'win32') expect(fs.statSync(alpha).mode & 0o777).toBe(0o660);
+    expect(JSON.parse(fs.readFileSync(manifest, 'utf8')).skills).toHaveLength(2);
+  });
+});
+
 describe('CLI export --out', () => {
   const args = ['export', '--path=source', '--target=portable-json'];
   const filename = 'skilldeck-bundle.json';
