@@ -24,6 +24,8 @@ function writeSkill(parent: string, name: string) {
   fs.writeFileSync(path.join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: Test fixture.\n---\nExample.\n`);
 }
 
+afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
+
 describe('CLI --path', () => {
   beforeAll(() => {
     writeSkill(path.join(home, '.claude', 'skills'), 'home-only');
@@ -31,8 +33,6 @@ describe('CLI --path', () => {
     writeSkill(path.join(cwd, 'first'), 'alpha');
     writeSkill(path.join(cwd, 'second path'), 'beta');
   });
-
-  afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
 
   const invalidPaths = [
     ['--path'],
@@ -79,5 +79,55 @@ describe('CLI --path', () => {
       mode: 'local',
       skills: [{ name: 'home-only' }],
     });
+  });
+});
+
+describe('CLI export output collisions', () => {
+  beforeAll(() => {
+    writeSkill(path.join(cwd, 'left'), 'shared');
+    writeSkill(path.join(cwd, 'right'), 'shared');
+    fs.appendFileSync(path.join(cwd, 'right', 'shared', 'SKILL.md'), 'Other source.\n');
+  });
+
+  it.each(['claude-code', 'cursor', 'gemini-cli', 'antigravity'])(
+    'rejects colliding %s paths before writing any file',
+    (target) => {
+      const dest = path.join(cwd, target);
+      const result = run('export', '--path', 'left', '--path', 'right', '--target', target, '--out', dest, '--json');
+      expect(result.status).toBe(1);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).toContain('shared');
+      expect(result.stderr).toContain('portable-json');
+      expect(fs.existsSync(dest)).toBe(false);
+    },
+  );
+
+  it('preserves an existing file on a normalized-name collision', () => {
+    writeSkill(path.join(cwd, 'case'), 'Shared');
+    const dest = path.join(cwd, 'existing', '.cursor', 'rules', 'shared.mdc');
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, 'Previous export.');
+    const result = run('export', '--path=case', '--path=right', '--target=cursor', '--out=existing');
+    expect(result.status).toBe(1);
+    expect(fs.readFileSync(dest, 'utf8')).toBe('Previous export.');
+  });
+
+  it('keeps both sources in a portable bundle and in JSON-only preview', () => {
+    const args = ['export', '--path', 'left', '--path', 'right', '--json'];
+    const preview = run(...args);
+    expect(preview.status).toBe(0);
+    expect(JSON.parse(preview.stdout).files).toHaveLength(2);
+    const result = run(...args, '--out', 'portable', '--target', 'portable-json');
+    expect(result.status).toBe(0);
+    const bundle = JSON.parse(fs.readFileSync(path.join(cwd, 'portable', 'skilldeck-bundle.json'), 'utf8'));
+    expect(bundle.skills).toHaveLength(2);
+    expect(new Set(bundle.skills.map((s: { body: string }) => s.body)).size).toBe(2);
+  });
+
+  it('still writes distinct paths to disk', () => {
+    writeSkill(path.join(cwd, 'distinct'), 'other');
+    const result = run('export', '--path=left', '--path=distinct', '--target=cursor', '--out=unique');
+    expect(result.status).toBe(0);
+    expect(fs.readdirSync(path.join(cwd, 'unique', '.cursor', 'rules')).sort()).toEqual(['other.mdc', 'shared.mdc']);
   });
 });
