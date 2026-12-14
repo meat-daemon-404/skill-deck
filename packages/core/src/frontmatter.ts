@@ -67,12 +67,47 @@ export function parseSkillMarkdown(rawContent: string): ParsedSkillDocument {
   };
 }
 
+function stripCodeExamples(markdown: string): string {
+  if (!markdown.includes('```') && !markdown.includes('~~~')) return markdown;
+
+  const prose: string[] = [];
+  let fence = '';
+  let quoteDepth = 0;
+  let indent = '';
+  for (const line of markdown.split(/\r\n?|\n/)) {
+    // A fence inside a list item or quote ends with its container.
+    const quote = /^(?: {0,3}> ?)+/.exec(line)?.[0] ?? '';
+    const depth = quote.split('>').length - 1;
+    if (fence && depth > quoteDepth) continue;
+    const content = line.slice(quote.length);
+    if (depth !== quoteDepth || (content.trim() && !content.startsWith(indent))) {
+      fence = '';
+      indent = '';
+      quoteDepth = depth;
+    }
+    const item = !fence && /^ {0,3}(?:[-+*]|\d{1,9}[.)])(?: {1,4}|\t)/.exec(content);
+    if (item) indent = item[0].endsWith('\t') ? '\t' : ' '.repeat(item[0].length);
+
+    const text = content.slice(item ? item[0].length : indent.length);
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(text);
+    if (fence) {
+      // A literal marker inside an example must not end it early.
+      if (marker && marker[1]!.startsWith(fence) && /^[ \t]*$/.test(marker[2]!)) fence = '';
+    } else if (marker && (marker[1]!.startsWith('~') || !marker[2]!.includes('`'))) {
+      fence = marker[1]!;
+    } else {
+      prose.push(line);
+    }
+  }
+  // Retain the existing treatment of inline triple-backtick examples.
+  return prose.join('\n').replace(/```[\s\S]*?```/g, '');
+}
+
 /**
  * Finds relative local links in Markdown body (excluding http/https/mailto/#anchors/data).
  */
 export function extractLocalLinks(markdown: string): string[] {
-  // Strip fenced code blocks before scanning links to prevent false positives
-  const withoutCodeBlocks = markdown.replace(/```[\s\S]*?```/g, '');
+  const withoutCodeBlocks = stripCodeExamples(markdown);
   const links = new Set<string>();
 
   for (const match of withoutCodeBlocks.matchAll(MARKDOWN_LINK_RE)) {
