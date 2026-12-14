@@ -282,18 +282,37 @@ function walkFiles(
   }
 }
 
+// Optional, scan-scoped observer. Do not put paths or bigint identities in serialized reports.
+export type SkillReadObserver = (filePath: string, realPath: string, stat: fs.BigIntStats) => void;
+
+function readSkillFile(filePath: string, onSkillRead?: SkillReadObserver): string | null {
+  if (onSkillRead) {
+    // Read the same handle we identified. A later lookup by name may refer to another file.
+    const realPath = fs.realpathSync.native(filePath);
+    const fd = fs.openSync(realPath, 'r');
+    try {
+      onSkillRead(filePath, realPath, fs.fstatSync(fd, { bigint: true }));
+      return fs.readFileSync(fd, 'utf8');
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+  try {
+    return fs.readFileSync(filePath, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
 function parseSkillFile(
   filePath: string,
   sourceRoot: string,
   fallbackPlatform: AgentPlatform,
   kind: 'skill' | 'rule',
+  onSkillRead?: SkillReadObserver,
 ): SkillRecord | null {
-  let rawContent: string;
-  try {
-    rawContent = fs.readFileSync(filePath, 'utf8');
-  } catch {
-    return null;
-  }
+  const rawContent = readSkillFile(filePath, onSkillRead);
+  if (rawContent === null) return null;
 
   const parsed = parseSkillMarkdown(rawContent);
   const skillDir = path.dirname(filePath);
@@ -461,7 +480,7 @@ function parseMcpConfigFile(
 /**
  * Scans a list of roots (directories or individual config files) for Agent Skills and MCP Servers.
  */
-export function scanRoots(roots: ScanRootSpec[]): RawScanOutput {
+export function scanRoots(roots: ScanRootSpec[], onSkillRead?: SkillReadObserver): RawScanOutput {
   const scannedSources: ScanSourceInfo[] = [];
   const skills: SkillRecord[] = [];
   const mcpServers: McpServerRecord[] = [];
@@ -495,6 +514,7 @@ export function scanRoots(roots: ScanRootSpec[]): RawScanOutput {
             path.dirname(resolvedRoot),
             spec.platform,
             base.toLowerCase() === 'skill.md' ? 'skill' : 'rule',
+            onSkillRead,
           );
           if (rec) {
             skills.push(rec);
@@ -518,7 +538,7 @@ export function scanRoots(roots: ScanRootSpec[]): RawScanOutput {
         if (lowerBase === 'skill.md') {
           if (!seenSkillFiles.has(resolved)) {
             seenSkillFiles.add(resolved);
-            const rec = parseSkillFile(resolved, resolvedRoot, spec.platform, 'skill');
+            const rec = parseSkillFile(resolved, resolvedRoot, spec.platform, 'skill', onSkillRead);
             if (rec) {
               skills.push(rec);
               sourceSkillCount += 1;
@@ -530,7 +550,7 @@ export function scanRoots(roots: ScanRootSpec[]): RawScanOutput {
         if (lowerBase.endsWith('.mdc')) {
           if (!seenSkillFiles.has(resolved)) {
             seenSkillFiles.add(resolved);
-            const rec = parseSkillFile(resolved, resolvedRoot, spec.platform, 'rule');
+            const rec = parseSkillFile(resolved, resolvedRoot, spec.platform, 'rule', onSkillRead);
             if (rec) {
               skills.push(rec);
               sourceSkillCount += 1;

@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
@@ -25,6 +25,136 @@ function writeSkill(parent: string, name: string) {
 }
 
 afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
+
+describe('CLI export input overlap', () => {
+  it.each(['antigravity', 'claude-code', 'gemini-cli', 'cursor'])(
+    'explains a nested %s output that was picked up by --path',
+    (target) => {
+      const root = path.join(cwd, 'nested-' + target);
+      const out = path.join(root, 'bundle');
+      writeSkill(path.join(root, 'original'), 'alpha');
+      const args = ['export', '--path', root, '--target', target, '--out', out, '--json'];
+      expect(run(...args).status).toBe(0);
+
+      const again = run(...args);
+      expect(again.status).toBe(1);
+      expect(again.stdout).toBe('');
+      expect(again.stderr).toContain('scanned input');
+      expect(again.stderr).toContain('--path');
+      expect(again.stderr).toContain('--out');
+      const preview = run('export', '--path', root, '--target', target, '--json');
+      expect(JSON.parse(preview.stdout).skillCount).toBe(2);
+    },
+  );
+
+  it('keeps an edited skill and the manifest intact even without a duplicate name', () => {
+    const root = path.join(cwd, 'self-write');
+    const out = path.join(root, 'bundle');
+    writeSkill(path.join(out, 'skills'), 'alpha');
+    const skill = path.join(out, 'skills', 'alpha', 'SKILL.md');
+    const manifest = path.join(out, 'plugin.json');
+    fs.writeFileSync(skill, '---\nname: alpha\nnotes: personal annotation\n---\nBody.\n');
+    fs.writeFileSync(manifest, '{"notes":"preserve"}');
+    const before = [fs.readFileSync(skill), fs.readFileSync(manifest)];
+
+    const result = run('export', '--path', root, '--target=antigravity', '--out', out);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('skills/alpha/SKILL.md');
+    expect([fs.readFileSync(skill), fs.readFileSync(manifest)]).toEqual(before);
+  });
+
+  it.each(['junction', 'hardlink'])('also recognizes an input through a %s', (kind) => {
+    const source = path.join(cwd, 'source-' + kind);
+    const out = path.join(cwd, 'out-' + kind);
+    writeSkill(path.join(source, 'skills'), 'alpha');
+    const relative = 'skills/alpha/SKILL.md';
+    const before = fs.readFileSync(path.join(source, relative));
+    if (kind === 'junction') {
+      fs.symlinkSync(source, out, 'junction');
+    } else {
+      fs.mkdirSync(path.dirname(path.join(out, relative)), { recursive: true });
+      fs.linkSync(path.join(source, relative), path.join(out, relative));
+    }
+    const result = run('export', '--path', source, '--target=antigravity', '--out', out);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('scanned input');
+    expect(fs.existsSync(path.join(out, 'plugin.json'))).toBe(false);
+    expect(fs.readFileSync(path.join(source, relative))).toEqual(before);
+  });
+
+  it.each(['hardlink', 'replacement', 'new-selection', 'late-link'])('retains the actual input when paths change: %s', (kind) => {
+    const dir = path.join(cwd, 'changed-' + kind);
+    const dest = path.join(dir, 'out', '.claude', 'skills', 'alpha', 'SKILL.md');
+    const source = kind === 'replacement' ? path.dirname(path.dirname(dest)) : path.join(dir, 'source');
+    const original = path.join(source, 'alpha', 'SKILL.md');
+    writeSkill(source, 'alpha');
+    fs.appendFileSync(original, 'Keep this annotation.\n');
+    fs.symlinkSync(source, path.join(dir, 'selected'), 'junction');
+    writeSkill(path.join(dir, 'other'), 'alpha');
+    if (kind === 'hardlink') {
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.linkSync(original, dest);
+    }
+    const before = fs.readFileSync(original);
+    const edit = Buffer.from('New edit at the original path.\n');
+    if (kind === 'new-selection') {
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, edit);
+    }
+    fs.writeFileSync(path.join(dir, 'edited'), edit);
+
+    // Only in this child: retarget the selected alias during a read, or add
+    // a hard link between preflight and the actual write. No timing sleeps.
+    const change = path.join(dir, 'change.mjs');
+    fs.writeFileSync(change, `
+      import fs from 'node:fs';
+      import path from 'node:path';
+      const dest = path.resolve('out/.claude/skills/alpha/SKILL.md');
+      const read = fs.readFileSync;
+      const mkdir = fs.mkdirSync;
+      if (process.env.CHANGE === 'late-link') {
+        fs.mkdirSync = (dir, ...args) => {
+          const result = mkdir(dir, ...args);
+          if (dir === path.dirname(dest)) fs.linkSync('source/alpha/SKILL.md', dest);
+          return result;
+        };
+      } else {
+        fs.readFileSync = (...args) => {
+          const text = read(...args);
+          if (typeof text === 'string' && text.includes('Keep this annotation.')) {
+            fs.readFileSync = read;
+            fs.renameSync('selected', 'old-selection');
+            const next = process.env.CHANGE === 'new-selection' ? 'out/.claude/skills' : 'other';
+            fs.symlinkSync(path.resolve(next), 'selected', 'junction');
+            if (process.env.CHANGE === 'replacement') {
+              fs.renameSync(dest, 'retained');
+              fs.renameSync('edited', dest);
+            }
+          }
+          return text;
+        };
+      }
+    `);
+    const result = spawnSync(process.execPath, [
+      '--import', pathToFileURL(change).href, cli, 'export', '--path', 'selected', '--out', 'out', '--json',
+    ], { cwd: dir, env: { HOME: home, USERPROFILE: home, NO_COLOR: '1', CHANGE: kind }, encoding: 'utf8' });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('scanned input');
+    expect(fs.readFileSync(kind === 'replacement' ? path.join(dir, 'retained') : original)).toEqual(before);
+    expect(fs.readFileSync(dest)).toEqual(kind === 'replacement' || kind === 'new-selection' ? edit : before);
+  });
+
+  it('keeps legitimate skills below --out when their files are not overwritten', () => {
+    const root = path.join(cwd, 'manual');
+    const out = path.join(root, 'bundle');
+    writeSkill(path.join(out, 'handwritten', 'skills'), 'alpha');
+    const result = run('export', '--path', root, '--target=antigravity', '--out', out, '--json');
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout).skillCount).toBe(1);
+    expect(fs.existsSync(path.join(out, 'skills', 'alpha', 'SKILL.md'))).toBe(true);
+  });
+});
 
 describe('CLI --path', () => {
   beforeAll(() => {

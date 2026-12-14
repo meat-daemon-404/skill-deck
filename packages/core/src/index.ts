@@ -13,6 +13,7 @@ import {
   inferPlatformFromPath,
   scanRoots,
   type ScanRootSpec,
+  type SkillReadObserver,
 } from './scanner.js';
 import type {
   AgentImmuneBridgeReport,
@@ -162,6 +163,7 @@ function loadJsonlStoresSync(
 function assembleReport(
   options: ScanOptions,
   agentImmuneBridge: AgentImmuneBridgeReport,
+  onSkillRead?: SkillReadObserver,
 ): WorkspaceReport {
   const mode = options.mode ?? (options.paths && options.paths.length > 0 ? 'custom' : 'local');
   let roots: ScanRootSpec[];
@@ -175,7 +177,7 @@ function assembleReport(
     roots = getDefaultLocalScanRoots(Boolean(options.includeBuiltin));
   }
 
-  const { scannedSources, skills, mcpServers } = scanRoots(roots);
+  const { scannedSources, skills, mcpServers } = scanRoots(roots, onSkillRead);
   const conflicts = detectTriggerConflicts(skills, options.conflictThreshold ?? 0.24);
   const { issues, healthScore } = lintWorkspace(skills, mcpServers, conflicts);
   const budget = computeTokenBudget(skills, mcpServers, options.startupBudgetLimit ?? 12000);
@@ -227,9 +229,12 @@ export function analyzeWorkspace(options: ScanOptions = {}): WorkspaceReport {
  * Async workspace analysis that additionally reads local `meat-daemon-404/agent-immune`
  * SQLite (`node:sqlite`) databases (`~/.dsh/immune.sqlite`, `~/.zcode/immune.sqlite`, etc.).
  */
-export async function analyzeWorkspaceAsync(options: ScanOptions = {}): Promise<WorkspaceReport> {
+export async function analyzeWorkspaceAsync(
+  options: ScanOptions = {},
+  onSkillRead?: SkillReadObserver,
+): Promise<WorkspaceReport> {
   const extraRoots = options.paths ?? [];
   const onlyExtra = options.mode === 'demo';
   const bridge = await loadAgentImmuneBridge(extraRoots, onlyExtra);
-  return assembleReport(options, bridge);
+  return assembleReport(options, bridge, onSkillRead);
 }

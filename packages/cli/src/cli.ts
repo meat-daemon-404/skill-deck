@@ -14,6 +14,7 @@ import {
   type OpenAiToolDef,
   type ScanOptions,
 } from '@skilldeck/core';
+import { trackExportInputs } from './export-inputs.js';
 import { HUB_META_TOOLS, SkillDeckHub, startStdioMcpHubServer } from '@skilldeck/hub';
 import {
   resolveDefaultDemoWorkspace,
@@ -208,7 +209,11 @@ async function main(): Promise<void> {
   }
 
   const scanOpts = buildScanOptionsFromFlags(flags);
-  const report = await analyzeWorkspaceAsync(scanOpts);
+  const inputs = command === 'export' && scanOpts.mode === 'custom' && typeof flags.out === 'string'
+    ? trackExportInputs()
+    : undefined;
+  const report = await analyzeWorkspaceAsync(scanOpts, inputs?.record);
+  inputs?.includeCurrent(report.skills);
 
   if (command === 'scan') {
     if (asJson) {
@@ -463,6 +468,11 @@ async function main(): Promise<void> {
     const bundle = exportBundle(target, report.skills, report.mcpServers);
     if (typeof flags.out === 'string') {
       const outDir = path.resolve(flags.out);
+      if (inputs) {
+        for (const { relativePath } of bundle.files) {
+          inputs.check(path.join(outDir, relativePath), relativePath);
+        }
+      }
       // Distinct sources can normalize to the same filename. Preflight the whole
       // bundle so even the first write (e.g. a plugin manifest) cannot clobber data.
       const seen = new Set<string>();
@@ -477,6 +487,8 @@ async function main(): Promise<void> {
       for (const file of bundle.files) {
         const dest = path.join(outDir, file.relativePath);
         fs.mkdirSync(path.dirname(dest), { recursive: true });
+        // A link may have appeared since the whole-bundle preflight.
+        inputs?.check(dest, file.relativePath);
         fs.writeFileSync(dest, file.content, 'utf8');
       }
     }
