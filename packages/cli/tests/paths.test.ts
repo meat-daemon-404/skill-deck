@@ -156,6 +156,72 @@ describe('CLI export input overlap', () => {
   });
 });
 
+describe('CLI MCP files with a UTF-8 BOM', () => {
+  const server = { command: 'fixture-planner', args: ['周报', 'a\uFEFFb'], disabled: true };
+  const config = { mcpServers: { planner: server } };
+
+  beforeAll(() => {
+    const dir = path.join(cwd, 'bom config');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'mcp.json'), '\uFEFF' + JSON.stringify(config, null, 2).replace(/\n/g, '\r\n'));
+  });
+
+  it.each(['bom config', 'bom config/mcp.json'])('scans a saved configuration via %s', (input) => {
+    const result = run('scan', '--path', input, '--json');
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      summary: { mcpServerCount: 1, activeMcpCount: 0 },
+      mcpServers: [{ name: 'planner', ...server }],
+    });
+  });
+
+  it('keeps disabled state and literal text in both the preview and the written bundle', () => {
+    const args = ['export', '--path=bom config', '--target=portable-json', '--json'];
+    const preview = run(...args);
+    const written = run(...args, '--out=bom archive');
+    const archive = path.join(cwd, 'bom archive', 'skilldeck-bundle.json');
+    for (const result of [preview, written]) {
+      expect(result.status).toBe(0);
+      const bundle = JSON.parse(result.stdout);
+      expect(bundle.mcpCount).toBe(1);
+      expect(JSON.parse(bundle.files[0].content).mcpServers).toEqual(config.mcpServers);
+    }
+    expect(JSON.parse(fs.readFileSync(archive, 'utf8')).mcpServers).toEqual(config.mcpServers);
+  });
+
+  it.each(['', '\uFEFF'])('does not replace a scanned config or the preceding manifest (prefix %j)', (prefix) => {
+    const dir = path.join(cwd, prefix ? 'original bom' : 'original plain');
+    const file = path.join(dir, 'mcp.json');
+    const manifest = path.join(dir, 'plugin.json');
+    fs.mkdirSync(dir, { recursive: true });
+    const original = prefix + JSON.stringify({ theme: 'night', ...config });
+    fs.writeFileSync(file, original);
+    fs.writeFileSync(manifest, '{"notes":"preserve"}');
+    const result = run('export', '--path', dir, '--target=antigravity', '--out', dir, '--json');
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('mcp.json is also a scanned input');
+    expect(result.stdout).toBe('');
+    expect(fs.readFileSync(file, 'utf8')).toBe(original);
+    expect(fs.readFileSync(manifest, 'utf8')).toBe('{"notes":"preserve"}');
+  });
+
+  it('also protects a settings file discovered without an explicit --path', () => {
+    const selected = path.join(root, 'isolated home');
+    const file = path.join(selected, '.gemini', 'settings.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const original = '\uFEFF' + JSON.stringify({ theme: 'night', ...config });
+    fs.writeFileSync(file, original);
+    const result = spawnSync(process.execPath, [cli, 'export', '--target=gemini-cli', '--out', selected], {
+      cwd,
+      env: { HOME: selected, USERPROFILE: selected, NO_COLOR: '1' },
+      encoding: 'utf8',
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('settings.json is also a scanned input');
+    expect(fs.readFileSync(file, 'utf8')).toBe(original);
+  });
+});
+
 describe('CLI --path', () => {
   beforeAll(() => {
     writeSkill(path.join(home, '.claude', 'skills'), 'home-only');

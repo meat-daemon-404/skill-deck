@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import type { SkillRecord } from '@skilldeck/core';
 
 function key(stat: fs.BigIntStats): string {
   return `${stat.dev}:${stat.ino}`;
@@ -17,8 +16,9 @@ export function trackExportInputs() {
 
   // A selected alias might now point at another input. Add it before conversion;
   // never replace the paths and identities recorded on the original read handles.
-  function includeCurrent(skills: SkillRecord[]): void {
-    for (const { filePath } of skills) {
+  function includeCurrent(): void {
+    // Snapshot the paths already observed, including configs with no servers.
+    for (const filePath of [...paths]) {
       const current = fs.statSync(filePath, { bigint: true, throwIfNoEntry: false });
       if (current) record(filePath, fs.realpathSync.native(filePath), current);
     }

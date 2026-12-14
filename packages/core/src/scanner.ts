@@ -283,15 +283,16 @@ function walkFiles(
 }
 
 // Optional, scan-scoped observer. Do not put paths or bigint identities in serialized reports.
-export type SkillReadObserver = (filePath: string, realPath: string, stat: fs.BigIntStats) => void;
+export type InputReadObserver = (filePath: string, realPath: string, stat: fs.BigIntStats) => void;
+export type SkillReadObserver = InputReadObserver;
 
-function readSkillFile(filePath: string, onSkillRead?: SkillReadObserver): string | null {
-  if (onSkillRead) {
+function readInputFile(filePath: string, onRead?: InputReadObserver): string | null {
+  if (onRead) {
     // Read the same handle we identified. A later lookup by name may refer to another file.
     const realPath = fs.realpathSync.native(filePath);
     const fd = fs.openSync(realPath, 'r');
     try {
-      onSkillRead(filePath, realPath, fs.fstatSync(fd, { bigint: true }));
+      onRead(filePath, realPath, fs.fstatSync(fd, { bigint: true }));
       return fs.readFileSync(fd, 'utf8');
     } finally {
       fs.closeSync(fd);
@@ -311,7 +312,7 @@ function parseSkillFile(
   kind: 'skill' | 'rule',
   onSkillRead?: SkillReadObserver,
 ): SkillRecord | null {
-  const rawContent = readSkillFile(filePath, onSkillRead);
+  const rawContent = readInputFile(filePath, onSkillRead);
   if (rawContent === null) return null;
 
   const parsed = parseSkillMarkdown(rawContent);
@@ -372,11 +373,14 @@ function parseSkillFile(
 function parseMcpConfigFile(
   configPath: string,
   fallbackPlatform: AgentPlatform,
+  onMcpRead?: InputReadObserver,
 ): McpServerRecord[] {
+  const content = readInputFile(configPath, onMcpRead);
+  if (content === null) return [];
   let rawJson: unknown;
   try {
-    const content = fs.readFileSync(configPath, 'utf8');
-    rawJson = JSON.parse(content);
+    // Like SKILL.md, a manually saved UTF-8 JSON file may begin with one BOM.
+    rawJson = JSON.parse(content.replace(/^\uFEFF/, ''));
   } catch {
     return [];
   }
@@ -480,7 +484,11 @@ function parseMcpConfigFile(
 /**
  * Scans a list of roots (directories or individual config files) for Agent Skills and MCP Servers.
  */
-export function scanRoots(roots: ScanRootSpec[], onSkillRead?: SkillReadObserver): RawScanOutput {
+export function scanRoots(
+  roots: ScanRootSpec[],
+  onSkillRead?: SkillReadObserver,
+  onMcpRead?: InputReadObserver,
+): RawScanOutput {
   const scannedSources: ScanSourceInfo[] = [];
   const skills: SkillRecord[] = [];
   const mcpServers: McpServerRecord[] = [];
@@ -524,7 +532,7 @@ export function scanRoots(roots: ScanRootSpec[], onSkillRead?: SkillReadObserver
       } else if (base.toLowerCase().endsWith('.json')) {
         if (!seenMcpFiles.has(resolvedRoot)) {
           seenMcpFiles.add(resolvedRoot);
-          const parsed = parseMcpConfigFile(resolvedRoot, spec.platform);
+          const parsed = parseMcpConfigFile(resolvedRoot, spec.platform, onMcpRead);
           mcpServers.push(...parsed);
           sourceMcpCount += parsed.length;
         }
@@ -562,7 +570,7 @@ export function scanRoots(roots: ScanRootSpec[], onSkillRead?: SkillReadObserver
         if (MCP_CONFIG_FILENAMES.has(lowerBase)) {
           if (!seenMcpFiles.has(resolved)) {
             seenMcpFiles.add(resolved);
-            const parsed = parseMcpConfigFile(resolved, spec.platform);
+            const parsed = parseMcpConfigFile(resolved, spec.platform, onMcpRead);
             mcpServers.push(...parsed);
             sourceMcpCount += parsed.length;
           }

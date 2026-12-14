@@ -209,11 +209,14 @@ async function main(): Promise<void> {
   }
 
   const scanOpts = buildScanOptionsFromFlags(flags);
-  const inputs = command === 'export' && scanOpts.mode === 'custom' && typeof flags.out === 'string'
-    ? trackExportInputs()
-    : undefined;
-  const report = await analyzeWorkspaceAsync(scanOpts, inputs?.record);
-  inputs?.includeCurrent(report.skills);
+  const inputs = command === 'export' && typeof flags.out === 'string' ? trackExportInputs() : undefined;
+  // A local scan can select the same settings.json that the export would replace.
+  const report = await analyzeWorkspaceAsync(
+    scanOpts,
+    scanOpts.mode === 'custom' ? inputs?.record : undefined,
+    inputs?.record,
+  );
+  inputs?.includeCurrent();
 
   if (command === 'scan') {
     if (asJson) {

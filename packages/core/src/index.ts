@@ -13,6 +13,7 @@ import {
   inferPlatformFromPath,
   scanRoots,
   type ScanRootSpec,
+  type InputReadObserver,
   type SkillReadObserver,
 } from './scanner.js';
 import type {
@@ -164,6 +165,7 @@ function assembleReport(
   options: ScanOptions,
   agentImmuneBridge: AgentImmuneBridgeReport,
   onSkillRead?: SkillReadObserver,
+  onMcpRead?: InputReadObserver,
 ): WorkspaceReport {
   const mode = options.mode ?? (options.paths && options.paths.length > 0 ? 'custom' : 'local');
   let roots: ScanRootSpec[];
@@ -177,7 +179,7 @@ function assembleReport(
     roots = getDefaultLocalScanRoots(Boolean(options.includeBuiltin));
   }
 
-  const { scannedSources, skills, mcpServers } = scanRoots(roots, onSkillRead);
+  const { scannedSources, skills, mcpServers } = scanRoots(roots, onSkillRead, onMcpRead);
   const conflicts = detectTriggerConflicts(skills, options.conflictThreshold ?? 0.24);
   const { issues, healthScore } = lintWorkspace(skills, mcpServers, conflicts);
   const budget = computeTokenBudget(skills, mcpServers, options.startupBudgetLimit ?? 12000);
@@ -232,9 +234,10 @@ export function analyzeWorkspace(options: ScanOptions = {}): WorkspaceReport {
 export async function analyzeWorkspaceAsync(
   options: ScanOptions = {},
   onSkillRead?: SkillReadObserver,
+  onMcpRead?: InputReadObserver,
 ): Promise<WorkspaceReport> {
   const extraRoots = options.paths ?? [];
   const onlyExtra = options.mode === 'demo';
   const bridge = await loadAgentImmuneBridge(extraRoots, onlyExtra);
-  return assembleReport(options, bridge, onSkillRead);
+  return assembleReport(options, bridge, onSkillRead, onMcpRead);
 }
