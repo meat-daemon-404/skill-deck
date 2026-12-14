@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import {
   AlertTriangle,
   Compass,
@@ -14,6 +14,11 @@ interface RouterSandboxViewProps {
   query: WorkspaceQuery;
 }
 
+type Simulation =
+  | { status: 'pending' }
+  | { status: 'success'; result: RouteResult }
+  | { status: 'error'; message: string };
+
 const SAMPLE_PROMPTS = [
   'Deploy a Cloudflare Worker with wrangler.toml and R2 bindings',
   '帮我把这集漫剧剧本拆分镜，生成分镜表和首帧提示词',
@@ -24,22 +29,31 @@ const SAMPLE_PROMPTS = [
 export function RouterSandboxView({ query }: RouterSandboxViewProps) {
   const { t } = useI18n();
   const [prompt, setPrompt] = useState(SAMPLE_PROMPTS[0]!);
-  const [result, setResult] = useState<RouteResult | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [simulation, setSimulation] = useState<Simulation | null>(null);
+  const loading = simulation?.status === 'pending';
+  const result = simulation?.status === 'success' ? simulation.result : null;
+  const error = simulation?.status === 'error' ? simulation.message : null;
+
+  const path = query.mode === 'custom' ? query.customPath?.trim() : undefined;
+  useLayoutEffect(() => {
+    setSimulation(null);
+  }, [query.mode, path, query.includeBuiltin]);
 
   async function handleSimulate(textToRun?: string) {
     const activePrompt = (textToRun ?? prompt).trim();
     if (!activePrompt) return;
-    setLoading(true);
-    setError(null);
+
+    // Each click owns a distinct pending state, even when repeating the same prompt.
+    const pending = { status: 'pending' } as const;
+    setSimulation(pending);
     try {
       const data = await runPromptRoute(activePrompt, query);
-      setResult(data);
+      setSimulation((current) =>
+        current === pending ? { status: 'success', result: data } : current,
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Simulation failed');
-    } finally {
-      setLoading(false);
+      const message = err instanceof Error ? err.message : 'Simulation failed';
+      setSimulation((current) => (current === pending ? { status: 'error', message } : current));
     }
   }
 
@@ -73,7 +87,11 @@ export function RouterSandboxView({ query }: RouterSandboxViewProps) {
             className="textarea"
             rows={3}
             value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value;
+              if (next.trim() !== prompt.trim()) setSimulation(null);
+              setPrompt(next);
+            }}
             placeholder={t('输入真实提示词测试技能路由命中...', 'Enter a realistic prompt to test progressive-disclosure routing...')}
           />
           <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
