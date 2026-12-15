@@ -1,5 +1,5 @@
 import { parse as parseYaml } from 'yaml';
-import type { SkillFrontmatter } from './types.js';
+import type { SkillFrontmatter, SkillRecord } from './types.js';
 
 export interface ParsedSkillDocument {
   frontmatter: SkillFrontmatter;
@@ -147,6 +147,12 @@ export function extractTriggerPhrases(description: string): string[] {
   return Array.from(phrases).slice(0, 24);
 }
 
+const NEGATIVE_PATTERNS = [
+  /(?:do\s+not|don't|never)\s+(?:use|trigger)\s+(?:this\s+skill\s+)?(?:for|when|on)\s+([^.;\n]+)/gi,
+  /\bnot\s+(?:intended\s+)?for\s+([^.;\n]+)/gi,
+  /(?:不负责|不要用于|不适用于|勿用于)\s*([^。；;\n]+)/g,
+];
+
 /**
  * Extracts negative trigger clauses ("Do NOT use for...", "Not for...", "不负责...", "不要用于...")
  * so the Prompt Router can realistically avoid false positives.
@@ -155,20 +161,34 @@ export function extractNegativeTriggers(description: string): string[] {
   if (!description) return [];
   const negatives: string[] = [];
 
-  const patterns = [
-    /(?:do\s+not|don't|never)\s+(?:use|trigger)\s+(?:this\s+skill\s+)?(?:for|when|on)\s+([^.;\n]+)/gi,
-    /\bnot\s+(?:intended\s+)?for\s+([^.;\n]+)/gi,
-    /(?:不负责|不要用于|不适用于|勿用于)\s*([^。；;\n]+)/g,
-  ];
-
-  for (const pattern of patterns) {
+  for (const pattern of NEGATIVE_PATTERNS) {
     for (const m of description.matchAll(pattern)) {
       const clause = (m[1] ?? '').trim();
-      if (clause.length >= 3) {
+      // The bilingual tokenizer also matches two-character terms such as 翻译 and UI.
+      if (clause.length >= 2) {
         negatives.push(clause);
       }
     }
   }
 
   return negatives;
+}
+
+/** Use the same positive text for routing and conflict detection. */
+export function buildPositiveDescription(skill: SkillRecord): string {
+  let desc = skill.description;
+  const pending = [...skill.negativeTriggers];
+  for (const pattern of NEGATIVE_PATTERNS) {
+    if (pending.length === 0) break;
+    desc = desc.replace(pattern, (match: string, raw: string) => {
+      const index = pending.indexOf(raw.trim());
+      if (index < 0) return match;
+      pending.splice(index, 1);
+      // Remove the actual clause, not an earlier occurrence (e.g. UI in BUILD).
+      return match.slice(0, -raw.length) + ' ';
+    });
+  }
+  // Keep supporting records with explicit negatives outside the recognized syntax.
+  for (const neg of pending) desc = desc.replace(neg, ' ');
+  return `${skill.name.replace(/[-_]/g, ' ')} ${desc}`;
 }

@@ -1,3 +1,4 @@
+import { buildPositiveDescription } from './frontmatter.js';
 import type { ConflictPair, ConflictSeverity, SkillRecord } from './types.js';
 
 const EN_STOPWORDS = new Set([
@@ -74,14 +75,6 @@ function lightStemEnglish(word: string): string {
   return word;
 }
 
-function buildPositiveDescription(skill: SkillRecord): string {
-  let desc = skill.description;
-  for (const neg of skill.negativeTriggers) {
-    desc = desc.replace(neg, ' ');
-  }
-  return `${skill.name.replace(/[-_]/g, ' ')} ${desc}`;
-}
-
 /**
  * Computes pairwise trigger collisions across all scanned skills using bilingual TF-IDF cosine
  * similarity + explicit trigger phrase overlap.
@@ -94,7 +87,8 @@ export function detectTriggerConflicts(
     return [];
   }
 
-  const docTokens = skills.map((s) => tokenizeBilingual(buildPositiveDescription(s)));
+  const positiveDescs = skills.map(buildPositiveDescription);
+  const docTokens = positiveDescs.map(tokenizeBilingual);
   const docCount = skills.length;
 
   // Document frequency per token
@@ -129,7 +123,7 @@ export function detectTriggerConflicts(
     return vec;
   });
 
-  const positiveDescsLower = skills.map((s) => buildPositiveDescription(s).toLowerCase());
+  const positiveDescsLower = positiveDescs.map((desc) => desc.toLowerCase());
   const normalizedPhraseSets = skills.map(
     (s) => new Set(s.triggerPhrases.map((p) => p.toLowerCase().trim()).filter(Boolean)),
   );

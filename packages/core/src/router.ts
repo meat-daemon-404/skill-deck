@@ -1,4 +1,5 @@
 import { tokenizeBilingual } from './conflicts.js';
+import { buildPositiveDescription } from './frontmatter.js';
 import type { McpServerRecord, RouteMatch, RouteResult, SkillRecord } from './types.js';
 
 /**
@@ -37,13 +38,9 @@ export function simulatePromptRouting(
   const promptTokenSet = new Set(promptTokens);
 
   // Build IDF table over the skill catalog so domain-specific terms rank higher than generic verbs
-  const skillTokenSets = skills.map((skill) => {
-    let positiveDesc = skill.description;
-    for (const neg of skill.negativeTriggers) {
-      positiveDesc = positiveDesc.replace(neg, ' ');
-    }
-    return new Set(tokenizeBilingual(`${skill.name.replace(/[-_]/g, ' ')} ${positiveDesc}`));
-  });
+  const skillTokenSets = skills.map((skill) =>
+    new Set(tokenizeBilingual(buildPositiveDescription(skill))),
+  );
 
   const df = new Map<string, number>();
   for (const tokenSet of skillTokenSets) {
