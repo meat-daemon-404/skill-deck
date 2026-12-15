@@ -99,12 +99,19 @@ function parseArgs(argv: string[]): ParsedArgs {
 }
 
 function buildScanOptionsFromFlags(flags: ParsedArgs['flags']): ScanOptions {
+  const rawLimit = flags.limit;
+  const startupBudgetLimit = rawLimit === undefined
+    ? undefined
+    : typeof rawLimit === 'string' && rawLimit.trim() ? Number(rawLimit) : Number.NaN;
+  if (startupBudgetLimit !== undefined && (!Number.isSafeInteger(startupBudgetLimit) || startupBudgetLimit <= 0)) {
+    throw new Error('Error: --limit requires a positive whole number of tokens, e.g. --limit 12000');
+  }
   if (Array.isArray(flags.path)) {
     return {
       mode: 'custom',
       paths: flags.path,
       conflictThreshold: flags.threshold ? Number(flags.threshold) : undefined,
-      startupBudgetLimit: flags.limit ? Number(flags.limit) : undefined,
+      startupBudgetLimit,
     };
   }
 
@@ -113,7 +120,7 @@ function buildScanOptionsFromFlags(flags: ParsedArgs['flags']): ScanOptions {
       mode: 'demo',
       paths: [resolveDefaultDemoWorkspace()],
       conflictThreshold: flags.threshold ? Number(flags.threshold) : undefined,
-      startupBudgetLimit: flags.limit ? Number(flags.limit) : undefined,
+      startupBudgetLimit,
     };
   }
 
@@ -121,7 +128,7 @@ function buildScanOptionsFromFlags(flags: ParsedArgs['flags']): ScanOptions {
     mode: 'local',
     includeBuiltin: Boolean(flags['include-builtin']),
     conflictThreshold: flags.threshold ? Number(flags.threshold) : undefined,
-    startupBudgetLimit: flags.limit ? Number(flags.limit) : undefined,
+    startupBudgetLimit,
   };
 }
 
@@ -151,6 +158,7 @@ ${c.bold('COMMON OPTIONS')}
   --local               Scan standard local agent dirs (~/.gemini, ~/.claude, ~/.cursor, ~/.codex, ~/.dsh, ~/.zcode)
   --path <dir>          Scan one or more custom directories (repeatable)
   --include-builtin     Include built-in Antigravity skills during --local scan
+  --limit <tokens>      Set the startup token budget (positive whole number)
   --json                Output machine-readable JSON (ideal for CI)
 `);
 }

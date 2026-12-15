@@ -207,3 +207,28 @@ describe('CLI export output collisions', () => {
     expect(fs.readdirSync(path.join(cwd, 'unique', '.cursor', 'rules')).sort()).toEqual(['other.mdc', 'shared.mdc']);
   });
 });
+
+describe('CLI startup token budget', () => {
+  beforeAll(() => writeSkill(cwd, 'budget-test'));
+  it.each([
+    ['--limit'], ['--limit='], ['--limit=   '], ['--limit', 'abc'],
+    ['--limit=-1'], ['--limit=0'], ['--limit=0.5'], ['--limit=Infinity'], ['--limit=9007199254740992'],
+  ].map(args => ({ args })))('rejects invalid token limits: $args', ({ args }) => {
+    const result = run('budget', '--json', '--path', 'budget-test', ...args);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('--limit requires a positive whole number of tokens');
+  });
+  it('uses a valid custom value and retains the default when absent', () => {
+    for (const [args, limit] of [[['--limit', '32'], 32], [[], 12000]] as const) {
+      const result = run('budget', '--json', '--path', 'budget-test', ...args);
+      expect(result.status).toBe(0);
+      expect(JSON.parse(result.stdout).recommendedStartupLimit).toBe(limit);
+    }
+  });
+  it('still prints help without a limit value', () => {
+    const result = run('budget', '--limit', '--help');
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('USAGE');
+  });
+});
