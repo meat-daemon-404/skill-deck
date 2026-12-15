@@ -135,6 +135,29 @@ describe('CLI export --out', () => {
   });
 });
 
+describe('CLI Markdown export', () => {
+  beforeAll(() => {
+    const source = path.join(cwd, 'sample');
+    fs.mkdirSync(source);
+    fs.writeFileSync(
+      path.join(source, 'SKILL.md'),
+      '---\nname: sample\ndescription: Formatting test.\n---\n\n    # Example\n    apples: 3\n',
+    );
+  });
+
+  it.each([
+    ['claude-code', '.claude/skills/sample/SKILL.md'],
+    ['cursor', '.cursor/rules/sample.mdc'],
+    ['gemini-cli', '.gemini/skills/sample/SKILL.md'],
+    ['antigravity', 'skills/sample/SKILL.md'],
+  ])('keeps a leading indented code block in %s', (target, file) => {
+    const dest = path.join(cwd, 'formatted', target);
+    const result = run('export', '--path=sample', '--target', target, '--out', dest);
+    expect(result.status).toBe(0);
+    expect(fs.readFileSync(path.join(dest, file), 'utf8')).toContain('\n\n    # Example\n    apples: 3\n');
+  });
+});
+
 describe('CLI export output collisions', () => {
   beforeAll(() => {
     writeSkill(path.join(cwd, 'left'), 'shared');
