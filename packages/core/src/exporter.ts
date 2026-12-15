@@ -19,6 +19,11 @@ function slugify(input: string): string {
   return clean || 'custom-workflow';
 }
 
+function formatMarkdownBody(body: string): string {
+  // Skip leading blank lines, not the indentation that marks a Markdown code block.
+  return body.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd();
+}
+
 function renderSkillMarkdown(skill: SkillRecord): string {
   const fm: Record<string, unknown> = {
     name: skill.name,
@@ -29,7 +34,7 @@ function renderSkillMarkdown(skill: SkillRecord): string {
   if (skill.frontmatter['allowed-tools']) fm['allowed-tools'] = skill.frontmatter['allowed-tools'];
   if (skill.frontmatter.metadata) fm.metadata = skill.frontmatter.metadata;
 
-  return `---\n${stringifyYaml(fm).trim()}\n---\n\n${skill.body.trim()}\n`;
+  return `---\n${stringifyYaml(fm).trim()}\n---\n\n${formatMarkdownBody(skill.body)}\n`;
 }
 
 function renderCursorMdc(skill: SkillRecord): string {
@@ -40,7 +45,7 @@ function renderCursorMdc(skill: SkillRecord): string {
   if (skill.frontmatter.globs) {
     fm.globs = skill.frontmatter.globs;
   }
-  return `---\n${stringifyYaml(fm).trim()}\n---\n\n# ${skill.name}\n\n${skill.body.trim()}\n`;
+  return `---\n${stringifyYaml(fm).trim()}\n---\n\n# ${skill.name}\n\n${formatMarkdownBody(skill.body)}\n`;
 }
 
 function buildSanitizedMcpMap(mcpServers: McpServerRecord[]): Record<string, unknown> {
