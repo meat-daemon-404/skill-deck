@@ -13,7 +13,13 @@ export interface ParsedSkillDocument {
 }
 
 const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)([\s\S]*)$/;
-const MARKDOWN_LINK_RE = /!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
+const ANGLE_LINK_DESTINATION_RE = /[ \t]*<((?:\\[^\r\n]|[^<>\\\r\n])*)>/;
+const ANGLE_LINK_TITLE_RE = /(?:[ \t]+(?:"(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*'|\((?:\\[^\r\n]|[^()\\\r\n])*\)))?[ \t]*/;
+const MARKDOWN_LINK_RE = new RegExp(
+  String.raw`!?\[[^\]]*\]\((?:${ANGLE_LINK_DESTINATION_RE.source}${ANGLE_LINK_TITLE_RE.source}|([^)\s]+)(?:\s+"[^"]*")?)\)`,
+  'g',
+);
+const ESCAPED_MARKDOWN_PUNCTUATION_RE = /\\([\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e])/g;
 
 /**
  * Extracts YAML frontmatter and Markdown body from a SKILL.md or .mdc file.
@@ -76,8 +82,15 @@ export function extractLocalLinks(markdown: string): string[] {
   const links = new Set<string>();
 
   for (const match of withoutCodeBlocks.matchAll(MARKDOWN_LINK_RE)) {
-    const rawTarget = (match[1] ?? '').trim();
+    const angleDestination = match[1];
+    const rawTarget = angleDestination === undefined
+      ? (match[2] ?? '').trim()
+      : angleDestination.replace(ESCAPED_MARKDOWN_PUNCTUATION_RE, '$1');
     if (!rawTarget) continue;
+    // This adds angle-wrapped relative paths only, not URLs or absolute paths.
+    if (angleDestination !== undefined && /^(?:[a-z][a-z\d+.-]*:|[\\/])/i.test(rawTarget)) {
+      continue;
+    }
     if (
       rawTarget.startsWith('http://') ||
       rawTarget.startsWith('https://') ||
