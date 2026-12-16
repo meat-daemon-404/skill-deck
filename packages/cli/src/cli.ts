@@ -106,11 +106,18 @@ function buildScanOptionsFromFlags(flags: ParsedArgs['flags']): ScanOptions {
   if (startupBudgetLimit !== undefined && (!Number.isSafeInteger(startupBudgetLimit) || startupBudgetLimit <= 0)) {
     throw new Error('Error: --limit requires a positive whole number of tokens, e.g. --limit 12000');
   }
+  const rawThreshold = flags.threshold;
+  const conflictThreshold = rawThreshold === undefined
+    ? undefined
+    : typeof rawThreshold === 'string' && rawThreshold.trim() ? Number(rawThreshold) : Number.NaN;
+  if (conflictThreshold !== undefined && !Number.isFinite(conflictThreshold)) {
+    throw new Error('Error: --threshold requires a finite number, e.g. --threshold 0.24');
+  }
   if (Array.isArray(flags.path)) {
     return {
       mode: 'custom',
       paths: flags.path,
-      conflictThreshold: flags.threshold ? Number(flags.threshold) : undefined,
+      conflictThreshold,
       startupBudgetLimit,
     };
   }
@@ -119,7 +126,7 @@ function buildScanOptionsFromFlags(flags: ParsedArgs['flags']): ScanOptions {
     return {
       mode: 'demo',
       paths: [resolveDefaultDemoWorkspace()],
-      conflictThreshold: flags.threshold ? Number(flags.threshold) : undefined,
+      conflictThreshold,
       startupBudgetLimit,
     };
   }
@@ -127,7 +134,7 @@ function buildScanOptionsFromFlags(flags: ParsedArgs['flags']): ScanOptions {
   return {
     mode: 'local',
     includeBuiltin: Boolean(flags['include-builtin']),
-    conflictThreshold: flags.threshold ? Number(flags.threshold) : undefined,
+    conflictThreshold,
     startupBudgetLimit,
   };
 }
@@ -159,6 +166,7 @@ ${c.bold('COMMON OPTIONS')}
   --path <dir>          Scan one or more custom directories (repeatable)
   --include-builtin     Include built-in Antigravity skills during --local scan
   --limit <tokens>      Set the startup token budget (positive whole number)
+  --threshold <number>  Set the conflict similarity cutoff (default: 0.24)
   --json                Output machine-readable JSON (ideal for CI)
 `);
 }

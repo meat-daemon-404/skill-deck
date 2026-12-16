@@ -232,3 +232,50 @@ describe('CLI startup token budget', () => {
     expect(result.stdout).toContain('USAGE');
   });
 });
+
+describe('CLI conflict threshold', () => {
+  const args = ['conflicts', '--path=threshold-fixture', '--json'];
+
+  beforeAll(() => {
+    const skills = [
+      ['fruit-grower', 'Orchard strawberry kiwi melon kiwi raspberry harvest'],
+      ['fruit-picker', 'Raspberry kiwi mango orchard blueberry tending'],
+      ['field-geology', 'Quartz geology carbon tectonics sandstone seismometer'],
+    ];
+    for (const [name, description] of skills) {
+      const parent = path.join(cwd, 'threshold-fixture');
+      writeSkill(parent, name);
+      const skill = path.join(parent, name, 'SKILL.md');
+      fs.writeFileSync(skill, fs.readFileSync(skill, 'utf8').replace('Test fixture.', description));
+    }
+  });
+
+  const invalid = [
+    ['--threshold'], ['--threshold='], ['--threshold', '   '],
+    ['--threshold', 'abc'], ['--threshold=NaN'], ['--threshold=Infinity'], ['--threshold=1e309'],
+  ];
+  it.each(invalid.map((threshold) => ({ threshold })))('rejects invalid thresholds: $threshold', ({ threshold }) => {
+    const result = run(...args, ...threshold);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('--threshold requires a finite number');
+  });
+
+  it('keeps the default, fractional and zero threshold semantics', () => {
+    for (const [extra, expected] of [
+      [[], 1],
+      [['--threshold', '0.24'], 1],
+      [['--threshold=0'], 3],
+    ] as const) {
+      const result = run(...args, ...extra);
+      expect(result.status).toBe(0);
+      expect(JSON.parse(result.stdout)).toHaveLength(expected);
+    }
+  });
+
+  it('keeps help available for an incomplete flag', () => {
+    const result = run(...args, '--threshold', '--help');
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('USAGE');
+  });
+});
