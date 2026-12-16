@@ -279,3 +279,49 @@ describe('CLI conflict threshold', () => {
     expect(result.stdout).toContain('USAGE');
   });
 });
+
+describe('CLI route literal skill names', () => {
+  const catalog = path.join(cwd, 'name-routing');
+
+  beforeAll(() => {
+    const examples = [
+      ['art', 'Sketch brush canvas ceramics.'],
+      ['git', 'Repository branching checkout.'],
+      ['asset-tool', 'Render animated stickers.'],
+      ['pixel_grid', 'Position points on squares.'],
+    ] as const;
+    for (const [name, description] of examples) {
+      const skill = path.join(catalog, name);
+      fs.mkdirSync(skill, { recursive: true });
+      fs.writeFileSync(path.join(skill, 'SKILL.md'),
+        `---\nname: ${name}\ndescription: ${description}\n---\n\nSynthetic offline fixture.\n`);
+    }
+  });
+
+  it.each(['start', 'digital', 'git2'])('does not directly route a name fragment: %s', (prompt) => {
+    const result = run('route', prompt, '--path', catalog, '--json');
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ matches: [], projectedActivatedTokens: 0 });
+  });
+
+  it.each([
+    { prompt: 'αart', name: 'art', upperBound: 0.80 },
+    { prompt: 'pre_git_suffix', name: 'git', upperBound: 0.40 },
+  ])('keeps only token overlap for $prompt', ({ prompt, name, upperBound }) => {
+    const result = run('route', prompt, '--path', catalog, '--json');
+    expect(result.status).toBe(0);
+    const match = JSON.parse(result.stdout).matches[0];
+    expect(match.skillName).toBe(name);
+    expect(match.score).toBeLessThan(upperBound);
+  });
+
+  it.each([
+    ['try ART!', 'art'], ['请用git查看', 'git'], ['「Git」', 'git'],
+    ['run asset-tool', 'asset-tool'], ['run asset tool', 'asset-tool'],
+    ['open pixel_grid', 'pixel_grid'], ['open pixel grid', 'pixel_grid'],
+  ])('still routes an explicit literal name: %s', (prompt, name) => {
+    const result = run('route', prompt, '--path', catalog, '--json');
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout).matches[0]).toMatchObject({ skillName: name, confidence: 'high' });
+  });
+});

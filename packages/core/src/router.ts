@@ -2,6 +2,15 @@ import { tokenizeBilingual } from './conflicts.js';
 import { buildPositiveDescription } from './frontmatter.js';
 import type { McpServerRecord, RouteMatch, RouteResult, SkillRecord } from './types.js';
 
+// Bound direct aliases like identifiers, while allowing adjacent CJK prose.
+const NAME_DELIMITER = /[^\p{L}\p{M}\p{N}_]|[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/u.source;
+
+function hasNameMention(prompt: string, name: string): boolean {
+  if (!name || !prompt.includes(name)) return false;
+  const literal = name.replace(/[.*+?$^{}()|[\]\\]/g, '\\$&');
+  return new RegExp('(?:^|' + NAME_DELIMITER + ')' + literal + '(?:$|' + NAME_DELIMITER + ')', 'u').test(prompt);
+}
+
 /**
  * Simulates progressive-disclosure skill routing for any user prompt (English, Chinese, or mixed).
  *
@@ -65,8 +74,8 @@ export function simulatePromptRouting(
     const normalizedName = skill.name.toLowerCase();
     const spacedName = normalizedName.replace(/[-_]+/g, ' ');
     if (
-      promptLower.includes(normalizedName) ||
-      (spacedName.length >= 4 && promptLower.includes(spacedName))
+      hasNameMention(promptLower, normalizedName) ||
+      (spacedName !== normalizedName && spacedName.length >= 4 && hasNameMention(promptLower, spacedName))
     ) {
       rawScore += 0.55;
       matchedTerms.add(skill.name);
