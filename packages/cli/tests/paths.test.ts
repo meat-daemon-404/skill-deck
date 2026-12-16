@@ -354,3 +354,55 @@ describe('CLI route literal skill names', () => {
     expect(JSON.parse(result.stdout).matches[0]).toMatchObject({ skillName: name, confidence: 'high' });
   });
 });
+
+describe('CLI export --target', () => {
+  const args = ['export', '--path=formats'];
+
+  beforeAll(() => {
+    writeSkill(path.join(cwd, 'formats'), 'alpha');
+    writeSkill(path.join(cwd, 'formats'), 'beta');
+  });
+
+  it('does not replace a portable archive when a different format is misspelled', () => {
+    const out = '--out=format-archive';
+    expect(run(...args, '--target=portable-json', out).status).toBe(0);
+    const file = path.join(cwd, 'format-archive', 'skilldeck-bundle.json');
+    const previous = fs.readFileSync(file, 'utf8');
+    expect(JSON.parse(previous).skills).toHaveLength(2);
+
+    const result = run('export', '--path=formats/alpha', '--target', 'cursro', out, '--json');
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('--target');
+    expect(result.stderr).toContain('cursor');
+    expect(fs.readFileSync(file, 'utf8')).toBe(previous);
+  });
+
+  const invalidTargets = [
+    ['--target'],
+    ['--target', ''],
+    ['--target='],
+    ['--target=  '],
+    ['--target', '--target=cursor'],
+    ['--target=cursro', '--target=cursor'],
+    ['--target=cursor', '--target=unknown'],
+  ].map((target) => ({ target }));
+
+  it.each(invalidTargets)('rejects every invalid format before writing: $target', ({ target }) => {
+    const result = run(...args, '--out=no-format', ...target);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('--target');
+    expect(fs.existsSync(path.join(cwd, 'no-format'))).toBe(false);
+  });
+
+  it('rejects an unsupported preview but keeps help, the default and valid repeats', () => {
+    const invalid = run(...args, '--target=cursro', '--json');
+    expect(invalid.status).toBe(1);
+    expect(invalid.stdout).toBe('');
+    expect(run(...args, '--target', '-h').stdout).toContain('USAGE');
+    expect(JSON.parse(run(...args, '--json').stdout).target).toBe('claude-code');
+    const last = run(...args, '--target=portable-json', '--target', 'cursor', '--json');
+    expect(JSON.parse(last.stdout).target).toBe('cursor');
+  });
+});
