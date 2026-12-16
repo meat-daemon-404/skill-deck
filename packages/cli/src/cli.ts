@@ -36,6 +36,14 @@ interface ParsedArgs {
   flags: Record<string, string | boolean | string[]>;
 }
 
+const EXPORT_TARGETS = Object.keys({
+  'claude-code': true,
+  cursor: true,
+  'gemini-cli': true,
+  antigravity: true,
+  'portable-json': true,
+} satisfies Record<ExportTarget, true>);
+
 const VALUE_FLAGS = new Set([
   'path',
   'target',
@@ -55,6 +63,7 @@ function parseArgs(argv: string[]): ParsedArgs {
   const flags: ParsedArgs['flags'] = {};
   const paths: string[] = [];
   let missingOut = false;
+  let invalidTarget = false;
 
   for (let i = 0; i < rest.length; i += 1) {
     const token = rest[i]!;
@@ -74,8 +83,9 @@ function parseArgs(argv: string[]): ParsedArgs {
         // Keep every occurrence, including missing values, until we can check for --help.
         paths.push(value ?? '');
       } else {
-        // A later destination must not hide an earlier incomplete --out.
+        // A valid later value must not hide an earlier invalid --out or --target.
         if (key === 'out' && !value?.trim()) missingOut = true;
+        if (key === 'target' && !EXPORT_TARGETS.includes(value ?? '')) invalidTarget = true;
         flags[key] = value ?? true;
       }
     } else if (token === '-h') {
@@ -93,6 +103,10 @@ function parseArgs(argv: string[]): ParsedArgs {
   }
   if (command === 'export' && !flags.help && missingOut) {
     throw new Error('Error: --out requires a non-empty directory, e.g. --out ./bundle. Omit --out for a preview.');
+  }
+
+  if (command === 'export' && !flags.help && invalidTarget) {
+    throw new Error(`Error: --target must be one of: ${EXPORT_TARGETS.join(', ')}.`);
   }
 
   return { command, positionals, flags };
@@ -157,6 +171,7 @@ ${c.bold('COMMANDS')}
   run "<goal>"          Plan and run a SuperAgent workflow under Agent-Immune guardrails
   hub                   Start the real stdio MCP Aggregation Gateway (Meta-Server)
   export                Export sanitized cross-platform bundle (secrets stripped)
+    --target <format>   ${EXPORT_TARGETS.join(', ')} (default: claude-code)
     --out <dir>         Write files to this directory; omit for a preview
   serve                 Launch the local REST API + bilingual Web Control Tower
 
