@@ -50,8 +50,9 @@ export function computeTokenBudget(
   const totalAlwaysOnTokens = totalStartupSkillTokens + totalStartupMcpTokens;
   const totalOnDemandBodyTokens = skills.reduce((sum, s) => sum + s.tokens.bodyTokens, 0);
   const totalResourceTokens = skills.reduce((sum, s) => sum + s.tokens.resourceTokens, 0);
+  // Report the actual utilization; visual indicators have their own bounds.
   const startupUtilizationPct = Number(
-    Math.min(999, (totalAlwaysOnTokens / Math.max(1, recommendedStartupLimit)) * 100).toFixed(1),
+    ((totalAlwaysOnTokens / Math.max(1, recommendedStartupLimit)) * 100).toFixed(1),
   );
 
   const platformMap = new Map<

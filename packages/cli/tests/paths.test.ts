@@ -226,6 +226,35 @@ describe('CLI startup token budget', () => {
       expect(JSON.parse(result.stdout).recommendedStartupLimit).toBe(limit);
     }
   });
+  it('reports over-budget utilization without truncating it or overflowing the bar', () => {
+    const args = ['--path', 'budget-test', '--limit', '1'];
+    const result = run('budget', ...args, '--json');
+    expect(result.status).toBe(0);
+    const budget = JSON.parse(result.stdout);
+    expect(budget.recommendedStartupLimit).toBe(1);
+    expect(budget.startupUtilizationPct).toBe(budget.totalAlwaysOnTokens * 100);
+    expect(budget.startupUtilizationPct).toBeGreaterThan(999);
+
+    const scan = run('scan', ...args, '--json');
+    expect(scan.status).toBe(0);
+    expect(JSON.parse(scan.stdout).budget).toEqual(budget);
+
+    const rendered = run('budget', ...args);
+    expect(rendered.status).toBe(0);
+    expect(rendered.stdout).toContain(`(${budget.startupUtilizationPct}%)`);
+    expect(rendered.stdout.match(/[█░]+/g)).toEqual(['█'.repeat(32)]);
+  });
+
+  it('keeps utilization a finite number at the largest supported limit', () => {
+    const limit = Number.MAX_SAFE_INTEGER;
+    const result = run('budget', '--path', 'budget-test', '--limit', String(limit), '--json');
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      recommendedStartupLimit: limit,
+      startupUtilizationPct: 0,
+    });
+  });
+
   it('still prints help without a limit value', () => {
     const result = run('budget', '--limit', '--help');
     expect(result.status).toBe(0);
