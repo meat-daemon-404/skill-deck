@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   addEdge,
   Background,
@@ -162,7 +162,9 @@ export function WorkflowExportView({
   const [compiling, setCompiling] = useState(false);
   const [running, setRunning] = useState(false);
   const [runResult, setRunResult] = useState<WorkflowRunResult | null>(null);
-  const [copiedSkill, setCopiedSkill] = useState(false);
+  const [copyState, setCopyState] = useState<'idle' | 'pending' | 'copied' | 'failed'>('idle');
+  const copyAttempt = useRef(0);
+  const compiledOutput = useRef<HTMLTextAreaElement>(null);
 
   const [selectedSkillToAdd, setSelectedSkillToAdd] = useState('');
   const [selectedMcpToAdd, setSelectedMcpToAdd] = useState('');
@@ -200,6 +202,12 @@ export function WorkflowExportView({
       setSelectedMcpToAdd(mcpServers[0].name);
     }
   }, [skills, mcpServers, selectedSkillToAdd, selectedMcpToAdd]);
+
+  useEffect(() => {
+    if (copyState !== 'copied') return;
+    const timer = window.setTimeout(() => setCopyState('idle'), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copyState]);
 
   const onConnect = useCallback(
     (connection: Connection) => {
@@ -247,6 +255,9 @@ export function WorkflowExportView({
     setCompiling(true);
     try {
       const result = await compileWorkflowGraph(snapshotGraph());
+      // A previous write may finish after a new result with the same slug.
+      copyAttempt.current += 1;
+      setCopyState('idle');
       setCompiled(result);
     } finally {
       setCompiling(false);
@@ -306,14 +317,22 @@ export function WorkflowExportView({
   }
 
   async function handleCopyCompiled() {
-    if (!compiled) return;
+    if (!compiled || copyState === 'pending') return;
+    const attempt = ++copyAttempt.current;
+    setCopyState('pending');
     try {
       await navigator.clipboard.writeText(compiled.orchestratorSkillMd);
-      setCopiedSkill(true);
-      setTimeout(() => setCopiedSkill(false), 1800);
+      if (attempt === copyAttempt.current) setCopyState('copied');
     } catch {
-      // Ignore clipboard failure
+      if (attempt === copyAttempt.current) setCopyState('failed');
     }
+  }
+
+  function selectCompiledText() {
+    const output = compiledOutput.current;
+    if (!output) return;
+    output.focus();
+    output.select();
   }
 
   const activeFile = bundle?.files[selectedFileIndex];
@@ -511,19 +530,50 @@ export function WorkflowExportView({
                 <span className="badge badge-accent">~{compiled.estimatedTokens}t</span>
                 {compiled.hasCycle && <span className="badge badge-warn">{t('检测到环路', 'Cycle detected')}</span>}
               </div>
-              <button type="button" className="btn btn-sm" onClick={() => void handleCopyCompiled()}>
-                {copiedSkill ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-                {copiedSkill ? t('已复制', 'Copied') : t('复制 SKILL.md', 'Copy SKILL.md')}
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={copyState === 'pending'}
+                onClick={() => void handleCopyCompiled()}
+              >
+                {copyState === 'copied' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                {copyState === 'copied'
+                  ? t('已复制', 'Copied')
+                  : copyState === 'pending'
+                    ? t('复制中…', 'Copying…')
+                    : t('复制 SKILL.md', 'Copy SKILL.md')}
               </button>
             </div>
-            <pre
-              className="code-block"
-              role="region"
-              aria-label="Compiled orchestrator SKILL.md output"
-              tabIndex={0}
-            >
-              <code>{compiled.orchestratorSkillMd}</code>
-            </pre>
+            {copyState === 'failed' ? (
+              <>
+                <div className="row-wrap">
+                  <span role="alert" style={{ color: 'var(--danger)' }}>
+                    {t('复制失败，请选中下方正文后手动复制。', 'Copy failed. Select the text below and copy it manually.')}
+                  </span>
+                  <button type="button" className="btn btn-sm" onClick={selectCompiledText}>
+                    {t('选中正文', 'Select text')}
+                  </button>
+                </div>
+                <textarea
+                  ref={compiledOutput}
+                  className="code-block"
+                  style={{ fontFamily: 'var(--font-mono)', resize: 'vertical' }}
+                  aria-label={t('已编译的 SKILL.md 正文', 'Compiled orchestrator SKILL.md output')}
+                  readOnly
+                  rows={12}
+                  value={compiled.orchestratorSkillMd}
+                />
+              </>
+            ) : (
+              <pre
+                className="code-block"
+                role="region"
+                aria-label="Compiled orchestrator SKILL.md output"
+                tabIndex={0}
+              >
+                <code>{compiled.orchestratorSkillMd}</code>
+              </pre>
+            )}
           </div>
         )}
       </article>
