@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import { isIPv6 } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -844,10 +845,11 @@ export async function startSkillDeckServer(
 
   const addr = server.address();
   const actualPort = typeof addr === 'object' && addr ? addr.port : port;
+  const urlHost = isIPv6(host) ? `[${host}]` : host;
   return {
     server,
     host,
     port: actualPort,
-    url: `http://${host}:${actualPort}`,
+    url: `http://${urlHost}:${actualPort}`,
   };
 }
