@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createWorkspaceRequestGate, getStartupWorkspaceMode } from '../src/workspace-requests.js';
+import { createWorkspaceRequestGate, getStartupWorkspaceMode, getReportFreshness } from '../src/workspace-requests.js';
 
 describe('startup workspace preference', () => {
   it.each(['demo', 'local'] as const)('uses the server default %s before any selection', (mode) => {
@@ -73,5 +73,27 @@ describe('workspace request ordering', () => {
     expect(gate.isCurrentHub(old.hub)).toBe(false);
     expect(gate.isCurrentReport(latest.report)).toBe(true);
     expect(gate.isCurrentHub(latest.hub)).toBe(true);
+  });
+});
+
+describe('retained workspace report provenance', () => {
+  const a = { mode: 'custom', customPath: '/fixture/a' } as const;
+  const b = { mode: 'custom', customPath: '/fixture/b' } as const;
+
+  it('distinguishes another selection even before the new scan starts', () => {
+    expect(getReportFreshness(a, b, false, false)).toBe('previous');
+    expect(getReportFreshness(a, b, true, false)).toBe('previous');
+    expect(getReportFreshness(a, { ...a }, true, false)).toBe('previous');
+  });
+
+  it('tracks pending and failed same-query refreshes', () => {
+    expect(getReportFreshness(a, a, true, false)).toBe('refreshing');
+    expect(getReportFreshness(a, a, false, true)).toBe('failed');
+    expect(getReportFreshness(a, b, false, true)).toBe('failed');
+  });
+
+  it('labels only the latest successful query as current', () => {
+    expect(getReportFreshness(a, a, false, false)).toBe('current');
+    expect(getReportFreshness(b, b, false, false)).toBe('current');
   });
 });

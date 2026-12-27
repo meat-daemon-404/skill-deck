@@ -58,3 +58,20 @@ export function createWorkspaceRequestGate() {
     },
   };
 }
+
+export type ReportFreshness = 'current' | 'refreshing' | 'previous' | 'failed';
+
+/** Report provenance follows the committed query identity used by the request
+ * gate, so a quick A → B → A selection still marks the retained snapshot until
+ * the new request succeeds. Same-query refreshes can also retain an old report.
+ */
+export function getReportFreshness(
+  reportQuery: WorkspaceQuery,
+  activeQuery: WorkspaceQuery,
+  loading: boolean,
+  failed: boolean,
+): ReportFreshness {
+  if (failed) return 'failed';
+  if (reportQuery !== activeQuery) return 'previous';
+  return loading ? 'refreshing' : 'current';
+}
