@@ -191,10 +191,6 @@ function serveStaticFile(
   webDistPath: string,
   res: ServerResponse,
 ): boolean {
-  if (!fs.existsSync(webDistPath)) {
-    return false;
-  }
-
   const decoded = decodeURIComponent(reqPath.split('?')[0] ?? '/');
   const safeRelative = decoded === '/' ? 'index.html' : decoded.replace(/^\/+/, '');
   const candidate = path.resolve(webDistPath, safeRelative);
@@ -206,13 +202,17 @@ function serveStaticFile(
     return true;
   }
 
-  const targetFile =
-    fs.existsSync(candidate) && fs.statSync(candidate).isFile()
-      ? candidate
-      : path.join(resolvedBase, 'index.html');
-
-  if (!fs.existsSync(targetFile)) {
-    return false;
+  let targetFile = candidate;
+  if (!fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()) {
+    // Vite bundles go under /assets/. Never serve the SPA or API greeting as a missing asset.
+    const ext = path.extname(safeRelative).toLowerCase();
+    if (safeRelative.startsWith('assets/') || (ext !== '.html' && Object.hasOwn(MIME_TYPES, ext))) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not found');
+      return true;
+    }
+    targetFile = path.join(resolvedBase, 'index.html');
+    if (!fs.statSync(targetFile, { throwIfNoEntry: false })?.isFile()) return false;
   }
 
   const ext = path.extname(targetFile).toLowerCase();
