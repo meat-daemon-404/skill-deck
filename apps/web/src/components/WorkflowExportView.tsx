@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   addEdge,
   Background,
@@ -11,7 +11,9 @@ import {
   useNodesState,
   type Connection,
   type Edge,
+  type EdgeChange,
   type Node,
+  type NodeChange,
   type NodeProps,
 } from '@xyflow/react';
 import {
@@ -45,6 +47,7 @@ import {
   type WorkspaceQuery,
 } from '../api.js';
 import { useI18n } from '../i18n.js';
+import { createWorkflowTemplateRequestGate, hasWorkflowDraftEdit } from '../workflow-template-requests.js';
 
 interface WorkflowExportViewProps {
   skills: SkillRecord[];
@@ -158,6 +161,7 @@ export function WorkflowExportView({
   const [workflowName, setWorkflowName] = useState('Edge Feature Release Pipeline');
   const [nodes, setNodes, onNodesChange] = useNodesState<Node<CustomNodeData>>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
+  const [templateRequests] = useState(createWorkflowTemplateRequestGate);
   const [compiled, setCompiled] = useState<CompiledWorkflowResult | null>(null);
   const [compiling, setCompiling] = useState(false);
   const [running, setRunning] = useState(false);
@@ -174,25 +178,31 @@ export function WorkflowExportView({
   const [selectedFileIndex, setSelectedFileIndex] = useState(0);
   const [exporting, setExporting] = useState(false);
 
-  const loadStarterWorkflow = useCallback(async () => {
-    const demos = await fetchDemoWorkflows();
-    const graph = demos[0] ?? FALLBACK_GRAPH;
+  const applyWorkflowGraph = useCallback((graph: WorkflowGraph) => {
     setWorkflowName(graph.name);
     setNodes(toReactFlowNodes(graph));
     setEdges(toReactFlowEdges(graph));
     setRunResult(null);
   }, [setEdges, setNodes]);
 
-  useEffect(() => {
+  const loadStarterWorkflow = useCallback(async () => {
+    const ticket = templateRequests.begin();
+    const demos = await fetchDemoWorkflows();
+    if (!templateRequests.isCurrent(ticket)) return;
+    applyWorkflowGraph(demos[0] ?? FALLBACK_GRAPH);
+  }, [applyWorkflowGraph, templateRequests]);
+
+  // Start the initial template request (or accept an explicitly supplied graph)
+  // before user interaction and invalidate outdated responses on scope change.
+  useLayoutEffect(() => {
     if (externalGraph) {
-      setWorkflowName(externalGraph.name);
-      setNodes(toReactFlowNodes(externalGraph));
-      setEdges(toReactFlowEdges(externalGraph));
-      setRunResult(null);
+      templateRequests.invalidate();
+      applyWorkflowGraph(externalGraph);
     } else {
       void loadStarterWorkflow();
     }
-  }, [externalGraph, loadStarterWorkflow, setEdges, setNodes]);
+    return templateRequests.invalidate;
+  }, [externalGraph, loadStarterWorkflow, applyWorkflowGraph, templateRequests]);
 
   useEffect(() => {
     if (skills[0] && !selectedSkillToAdd) {
@@ -209,15 +219,27 @@ export function WorkflowExportView({
     return () => window.clearTimeout(timer);
   }, [copyState]);
 
+  const handleCanvasNodesChange = useCallback((changes: NodeChange<Node<CustomNodeData>>[]) => {
+    if (hasWorkflowDraftEdit(changes)) templateRequests.invalidate();
+    onNodesChange(changes);
+  }, [onNodesChange, templateRequests]);
+
+  const handleCanvasEdgesChange = useCallback((changes: EdgeChange<Edge>[]) => {
+    if (hasWorkflowDraftEdit(changes)) templateRequests.invalidate();
+    onEdgesChange(changes);
+  }, [onEdgesChange, templateRequests]);
+
   const onConnect = useCallback(
     (connection: Connection) => {
+      templateRequests.invalidate();
       setEdges((eds) => addEdge({ ...connection, animated: true }, eds));
     },
-    [setEdges],
+    [setEdges, templateRequests],
   );
 
   function addCanvasNode(kind: WorkflowNodeInput['type'], label: string, description?: string) {
     if (!label.trim()) return;
+    templateRequests.invalidate();
     const id = `node_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
     const newNode: Node<CustomNodeData> = {
       id,
@@ -364,7 +386,10 @@ export function WorkflowExportView({
               type="text"
               className="input"
               value={workflowName}
-              onChange={(e) => setWorkflowName(e.target.value)}
+              onChange={(e) => {
+                templateRequests.invalidate();
+                setWorkflowName(e.target.value);
+              }}
               style={{ inlineSize: 'min(320px, 100%)', fontWeight: 600 }}
             />
           </div>
@@ -461,8 +486,8 @@ export function WorkflowExportView({
             nodes={nodes}
             edges={edges}
             nodeTypes={NODE_TYPES}
-            onNodesChange={onNodesChange}
-            onEdgesChange={onEdgesChange}
+            onNodesChange={handleCanvasNodesChange}
+            onEdgesChange={handleCanvasEdgesChange}
             onConnect={onConnect}
             colorMode={colorMode}
             fitView
