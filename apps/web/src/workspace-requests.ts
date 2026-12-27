@@ -75,3 +75,21 @@ export function getReportFreshness(
   if (reportQuery !== activeQuery) return 'previous';
   return loading ? 'refreshing' : 'current';
 }
+
+export interface InspectedSkillSelection {
+  readonly query: WorkspaceQuery;
+  readonly skillId: string;
+}
+
+/** An inspector belongs to the report the user actually selected from, even
+ * while a new workspace is pending. Resolve the latest record only in that
+ * same committed query; do not attach an old selection to another source.
+ */
+export function resolveInspectedSkill<T extends { id: string }>(
+  selection: InspectedSkillSelection | null,
+  reportQuery: WorkspaceQuery,
+  skills: readonly T[],
+): T | null {
+  if (!selection || selection.query !== reportQuery) return null;
+  return skills.find((skill) => skill.id === selection.skillId) ?? null;
+}

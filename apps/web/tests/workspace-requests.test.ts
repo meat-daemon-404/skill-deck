@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createWorkspaceRequestGate, getStartupWorkspaceMode, getReportFreshness } from '../src/workspace-requests.js';
+import { createWorkspaceRequestGate, getStartupWorkspaceMode, getReportFreshness, resolveInspectedSkill } from '../src/workspace-requests.js';
 
 describe('startup workspace preference', () => {
   it.each(['demo', 'local'] as const)('uses the server default %s before any selection', (mode) => {
@@ -95,5 +95,35 @@ describe('retained workspace report provenance', () => {
   it('labels only the latest successful query as current', () => {
     expect(getReportFreshness(a, a, false, false)).toBe('current');
     expect(getReportFreshness(b, b, false, false)).toBe('current');
+  });
+});
+
+describe('skill inspector report binding', () => {
+  const oldQuery = { mode: 'custom', customPath: 'synthetic-a' } as const;
+  const otherQuery = { mode: 'custom', customPath: 'synthetic-b' } as const;
+  const selection = { query: oldQuery, skillId: 'one' };
+  const original = { id: 'one', description: 'old' };
+  const updated = { id: 'one', description: 'new' };
+  const other = { id: 'two', description: 'other' };
+
+  it('keeps the selection from the retained report while a replacement is pending', () => {
+    expect(resolveInspectedSkill(selection, oldQuery, [original, other])).toBe(original);
+  });
+
+  it('uses the freshly accepted object for the same stable id in the same query', () => {
+    expect(resolveInspectedSkill(selection, oldQuery, [updated, other])).toBe(updated);
+  });
+
+  it('does not retain an object after its id disappears', () => {
+    expect(resolveInspectedSkill(selection, oldQuery, [other])).toBeNull();
+  });
+
+  it('does not attach the old selection to an overlapping new query', () => {
+    expect(resolveInspectedSkill(selection, otherQuery, [updated, other])).toBeNull();
+    expect(resolveInspectedSkill(selection, { ...oldQuery }, [updated, other])).toBeNull();
+  });
+
+  it('cannot resolve anything after selection is cleared', () => {
+    expect(resolveInspectedSkill(null, oldQuery, [updated, other])).toBeNull();
   });
 });

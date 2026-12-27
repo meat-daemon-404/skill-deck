@@ -36,7 +36,7 @@ import { SuperAgentView } from './components/SuperAgentView.js';
 import { WorkflowExportView } from './components/WorkflowExportView.js';
 import { WorkspaceReportStatus } from './components/WorkspaceReportStatus.js';
 import { useI18n } from './i18n.js';
-import { createWorkspaceRequestGate, getStartupWorkspaceMode, getReportFreshness } from './workspace-requests.js';
+import { createWorkspaceRequestGate, getStartupWorkspaceMode, getReportFreshness, resolveInspectedSkill, type InspectedSkillSelection } from './workspace-requests.js';
 
 type ActiveTab =
   | 'overview'
@@ -81,7 +81,10 @@ export function App() {
   const [hubSnapshot, setHubSnapshot] = useState<{ query: WorkspaceQuery; status: HubStatusSnapshot } | null>(null);
   const [loading, setLoading] = useState(true);
   const [scanError, setScanError] = useState<{ query: WorkspaceQuery; message: string } | null>(null);
-  const [inspectedSkill, setInspectedSkill] = useState<SkillRecord | null>(null);
+  const [inspectorSelection, setInspectorSelection] = useState<InspectedSkillSelection | null>(null);
+  const inspectedSkill = reportSnapshot
+    ? resolveInspectedSkill(inspectorSelection, reportSnapshot.query, reportSnapshot.report.skills)
+    : null;
   const [externalGraph, setExternalGraph] = useState<WorkflowGraph | null>(null);
 
   const [themeOverride, setThemeOverride] = useState<ThemeOverride>(() => readStoredTheme());
@@ -173,6 +176,11 @@ export function App() {
       ]);
       if (!requestGate.isCurrentReport(ticket.report)) return;
       setReportSnapshot({ query, report: data });
+      // A successful replacement must not leave an old object mixed with the
+      // new report's diagnostics, or reopen a removed skill if it returns.
+      setInspectorSelection((selection) =>
+        resolveInspectedSkill(selection, query, data.skills) ? selection : null,
+      );
       if (hub && requestGate.isCurrentHub(ticket.hub)) setHubSnapshot({ query, status: hub });
     } catch (err) {
       if (requestGate.isCurrentReport(ticket.report)) {
@@ -213,8 +221,14 @@ export function App() {
     setMode(next);
   }
 
+  function selectInspectedSkill(skill: SkillRecord | null) {
+    setInspectorSelection(skill && reportSnapshot
+      ? { query: reportSnapshot.query, skillId: skill.id }
+      : null);
+  }
+
   function openSkillFromAnywhere(skill: SkillRecord) {
-    setInspectedSkill(skill);
+    selectInspectedSkill(skill);
     setActiveTab('skills');
   }
 
@@ -497,7 +511,7 @@ export function App() {
                   issues={report.issues}
                   immuneReports={report.immune.skillReports}
                   inspectedSkill={inspectedSkill}
-                  onInspectSkill={setInspectedSkill}
+                  onInspectSkill={selectInspectedSkill}
                   query={query}
                   onRefreshWorkspace={() => void loadReport()}
                 />
