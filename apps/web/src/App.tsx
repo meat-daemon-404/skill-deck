@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
   Compass,
@@ -35,7 +35,7 @@ import { SkillsView } from './components/SkillsView.js';
 import { SuperAgentView } from './components/SuperAgentView.js';
 import { WorkflowExportView } from './components/WorkflowExportView.js';
 import { useI18n } from './i18n.js';
-import { createWorkspaceRequestGate } from './workspace-requests.js';
+import { createWorkspaceRequestGate, getStartupWorkspaceMode } from './workspace-requests.js';
 
 type ActiveTab =
   | 'overview'
@@ -71,6 +71,7 @@ export function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
   const [mode, setMode] = useState<WorkspaceMode>('demo');
   const [modeInitialized, setModeInitialized] = useState(false);
+  const userSelectedMode = useRef(false);
   const [customPath, setCustomPath] = useState('');
   const [includeBuiltin, setIncludeBuiltin] = useState(false);
 
@@ -185,9 +186,8 @@ export function App() {
       .then((r) => (r.ok ? r.json() : null))
       .then((data: { defaultMode?: string } | null) => {
         if (!active) return;
-        if (data?.defaultMode === 'local' || data?.defaultMode === 'demo') {
-          setMode(data.defaultMode);
-        }
+        const initialMode = getStartupWorkspaceMode(data?.defaultMode, userSelectedMode.current);
+        if (initialMode) setMode(initialMode);
         setModeInitialized(true);
       })
       .catch(() => {
@@ -202,6 +202,13 @@ export function App() {
     if (!modeInitialized) return;
     void loadReport();
   }, [loadReport, modeInitialized]);
+
+  function selectMode(next: WorkspaceMode) {
+    // Even selecting the initially displayed Demo mode takes precedence over
+    // an outstanding server default. Keep the intent synchronous for that callback.
+    userSelectedMode.current = true;
+    setMode(next);
+  }
 
   function openSkillFromAnywhere(skill: SkillRecord) {
     setInspectedSkill(skill);
@@ -289,15 +296,15 @@ export function App() {
 
         <div className="topbar-controls">
           <div className="segmented" role="group" aria-label={t('选择扫描来源', 'Workspace scan source')}>
-            <button type="button" aria-pressed={mode === 'demo'} onClick={() => setMode('demo')}>
+            <button type="button" aria-pressed={mode === 'demo'} onClick={() => selectMode('demo')}>
               <Sparkles size={13} aria-hidden="true" />
               {t('演示环境', 'Demo')}
             </button>
-            <button type="button" aria-pressed={mode === 'local'} onClick={() => setMode('local')}>
+            <button type="button" aria-pressed={mode === 'local'} onClick={() => selectMode('local')}>
               <Laptop size={13} aria-hidden="true" />
               {t('扫描本机（只读）', 'My Machine')}
             </button>
-            <button type="button" aria-pressed={mode === 'custom'} onClick={() => setMode('custom')}>
+            <button type="button" aria-pressed={mode === 'custom'} onClick={() => selectMode('custom')}>
               <FolderSearch size={13} aria-hidden="true" />
               {t('自定义目录', 'Custom')}
             </button>

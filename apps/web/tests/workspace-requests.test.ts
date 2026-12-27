@@ -1,5 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { createWorkspaceRequestGate } from '../src/workspace-requests.js';
+import { createWorkspaceRequestGate, getStartupWorkspaceMode } from '../src/workspace-requests.js';
+
+describe('startup workspace preference', () => {
+  it.each(['demo', 'local'] as const)('uses the server default %s before any selection', (mode) => {
+    expect(getStartupWorkspaceMode(mode, false)).toBe(mode);
+  });
+
+  it.each(['demo', 'local', 'custom', undefined])('ignores late default %s after explicit selection', (mode) => {
+    expect(getStartupWorkspaceMode(mode, true)).toBeUndefined();
+  });
+
+  it.each(['custom', 'unknown', null, undefined, 123])('ignores unsupported startup default %s', (mode) => {
+    expect(getStartupWorkspaceMode(mode, false)).toBeUndefined();
+  });
+});
 
 describe('workspace request ordering', () => {
   const demo = { mode: 'demo' } as const;
