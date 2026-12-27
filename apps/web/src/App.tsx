@@ -34,8 +34,9 @@ import { RouterSandboxView } from './components/RouterSandboxView.js';
 import { SkillsView } from './components/SkillsView.js';
 import { SuperAgentView } from './components/SuperAgentView.js';
 import { WorkflowExportView } from './components/WorkflowExportView.js';
+import { WorkspaceReportStatus } from './components/WorkspaceReportStatus.js';
 import { useI18n } from './i18n.js';
-import { createWorkspaceRequestGate, getStartupWorkspaceMode } from './workspace-requests.js';
+import { createWorkspaceRequestGate, getStartupWorkspaceMode, getReportFreshness } from './workspace-requests.js';
 
 type ActiveTab =
   | 'overview'
@@ -75,10 +76,11 @@ export function App() {
   const [customPath, setCustomPath] = useState('');
   const [includeBuiltin, setIncludeBuiltin] = useState(false);
 
-  const [report, setReport] = useState<WorkspaceReport | null>(null);
+  const [reportSnapshot, setReportSnapshot] = useState<{ query: WorkspaceQuery; report: WorkspaceReport } | null>(null);
+  const report = reportSnapshot?.report ?? null;
   const [hubSnapshot, setHubSnapshot] = useState<{ query: WorkspaceQuery; status: HubStatusSnapshot } | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [scanError, setScanError] = useState<{ query: WorkspaceQuery; message: string } | null>(null);
   const [inspectedSkill, setInspectedSkill] = useState<SkillRecord | null>(null);
   const [externalGraph, setExternalGraph] = useState<WorkflowGraph | null>(null);
 
@@ -141,6 +143,7 @@ export function App() {
     [mode, customPath, includeBuiltin],
   );
   const [requestGate] = useState(createWorkspaceRequestGate);
+  const error = scanError?.query === query ? scanError.message : null;
   const hubStatus = hubSnapshot?.query === query ? hubSnapshot.status : null;
 
   // Invalidate callbacks from the previous committed workspace before effects or
@@ -162,18 +165,18 @@ export function App() {
     const ticket = requestGate.beginScan(query);
     if (!ticket) return;
     setLoading(true);
-    setError(null);
+    setScanError(null);
     try {
       const [data, hub] = await Promise.all([
         fetchWorkspaceReport(query),
         fetchHubStatus(query).catch(() => null),
       ]);
       if (!requestGate.isCurrentReport(ticket.report)) return;
-      setReport(data);
+      setReportSnapshot({ query, report: data });
       if (hub && requestGate.isCurrentHub(ticket.hub)) setHubSnapshot({ query, status: hub });
     } catch (err) {
       if (requestGate.isCurrentReport(ticket.report)) {
-        setError(err instanceof Error ? err.message : 'Unable to reach SkillDeck API');
+        setScanError({ query, message: err instanceof Error ? err.message : 'Unable to reach SkillDeck API' });
       }
     } finally {
       if (requestGate.isCurrentReport(ticket.report)) setLoading(false);
@@ -411,7 +414,7 @@ export function App() {
           {report && (
             <div className="sidebar-summary">
               <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
-                <span className="muted">{t('模式', 'Mode')}</span>
+                <span className="muted">{t('报告模式', 'Report mode')}</span>
                 <span className="badge badge-accent">{report.mode}</span>
               </div>
               <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
@@ -444,6 +447,14 @@ export function App() {
                 </button>
               </div>
             </article>
+          )}
+
+          {reportSnapshot && (
+            <WorkspaceReportStatus
+              report={reportSnapshot.report}
+              reportQuery={reportSnapshot.query}
+              freshness={getReportFreshness(reportSnapshot.query, query, loading, Boolean(error))}
+            />
           )}
 
           {loading && !report ? (
