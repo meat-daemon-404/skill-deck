@@ -1,4 +1,13 @@
-import type { WorkspaceQuery } from './api.js';
+import type { WorkspaceMode, WorkspaceQuery } from './api.js';
+
+/** The server's startup preference is only a default, not a later user selection. */
+export function getStartupWorkspaceMode(
+  defaultMode: unknown,
+  userSelected: boolean,
+): WorkspaceMode | undefined {
+  if (!userSelected && (defaultMode === 'demo' || defaultMode === 'local')) return defaultMode;
+  return undefined;
+}
 
 interface Ticket {
   readonly query: WorkspaceQuery;
