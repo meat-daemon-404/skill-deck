@@ -1,0 +1,51 @@
+import type { WorkspaceQuery } from './api.js';
+
+interface Ticket {
+  readonly query: WorkspaceQuery;
+  readonly revision: number;
+}
+
+interface ScanTicket {
+  readonly report: Ticket;
+  readonly hub: Ticket;
+}
+
+/** Order asynchronous scan and hub responses independently within the current
+ * workspace. A full scan also starts a hub request, while live hub events may
+ * start newer hub-only requests without invalidating the scan itself.
+ */
+export function createWorkspaceRequestGate() {
+  let active: WorkspaceQuery | null = null;
+  let reportRevision = 0;
+  let hubRevision = 0;
+  return {
+    activate(query: WorkspaceQuery): () => void {
+      active = query;
+      reportRevision++;
+      hubRevision++;
+      return () => {
+        if (active !== query) return;
+        active = null;
+        reportRevision++;
+        hubRevision++;
+      };
+    },
+    beginScan(query: WorkspaceQuery): ScanTicket | undefined {
+      if (active !== query) return undefined;
+      return {
+        report: { query, revision: ++reportRevision },
+        hub: { query, revision: ++hubRevision },
+      };
+    },
+    beginHub(query: WorkspaceQuery): Ticket | undefined {
+      if (active !== query) return undefined;
+      return { query, revision: ++hubRevision };
+    },
+    isCurrentReport(ticket: Ticket): boolean {
+      return active === ticket.query && ticket.revision === reportRevision;
+    },
+    isCurrentHub(ticket: Ticket): boolean {
+      return active === ticket.query && ticket.revision === hubRevision;
+    },
+  };
+}

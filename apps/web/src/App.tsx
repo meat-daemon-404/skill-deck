@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import {
   Bot,
   Compass,
@@ -35,6 +35,7 @@ import { SkillsView } from './components/SkillsView.js';
 import { SuperAgentView } from './components/SuperAgentView.js';
 import { WorkflowExportView } from './components/WorkflowExportView.js';
 import { useI18n } from './i18n.js';
+import { createWorkspaceRequestGate } from './workspace-requests.js';
 
 type ActiveTab =
   | 'overview'
@@ -74,7 +75,7 @@ export function App() {
   const [includeBuiltin, setIncludeBuiltin] = useState(false);
 
   const [report, setReport] = useState<WorkspaceReport | null>(null);
-  const [hubStatus, setHubStatus] = useState<HubStatusSnapshot | null>(null);
+  const [hubSnapshot, setHubSnapshot] = useState<{ query: WorkspaceQuery; status: HubStatusSnapshot } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [inspectedSkill, setInspectedSkill] = useState<SkillRecord | null>(null);
@@ -134,33 +135,49 @@ export function App() {
     applyThemeMeta(next);
   }
 
-  const query: WorkspaceQuery = { mode, customPath, includeBuiltin };
+  const query = useMemo<WorkspaceQuery>(
+    () => ({ mode, customPath, includeBuiltin }),
+    [mode, customPath, includeBuiltin],
+  );
+  const [requestGate] = useState(createWorkspaceRequestGate);
+  const hubStatus = hubSnapshot?.query === query ? hubSnapshot.status : null;
+
+  // Invalidate callbacks from the previous committed workspace before effects or
+  // response handlers for that workspace can update the current screen.
+  useLayoutEffect(() => requestGate.activate(query), [requestGate, query]);
 
   const loadHub = useCallback(async () => {
+    const ticket = requestGate.beginHub(query);
+    if (!ticket) return;
     try {
-      const status = await fetchHubStatus({ mode, customPath, includeBuiltin });
-      setHubStatus(status);
+      const status = await fetchHubStatus(query);
+      if (requestGate.isCurrentHub(ticket)) setHubSnapshot({ query, status });
     } catch {
       // Non-fatal
     }
-  }, [mode, customPath, includeBuiltin]);
+  }, [query, requestGate]);
 
   const loadReport = useCallback(async () => {
+    const ticket = requestGate.beginScan(query);
+    if (!ticket) return;
     setLoading(true);
     setError(null);
     try {
       const [data, hub] = await Promise.all([
-        fetchWorkspaceReport({ mode, customPath, includeBuiltin }),
-        fetchHubStatus({ mode, customPath, includeBuiltin }).catch(() => null),
+        fetchWorkspaceReport(query),
+        fetchHubStatus(query).catch(() => null),
       ]);
+      if (!requestGate.isCurrentReport(ticket.report)) return;
       setReport(data);
-      if (hub) setHubStatus(hub);
+      if (hub && requestGate.isCurrentHub(ticket.hub)) setHubSnapshot({ query, status: hub });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to reach SkillDeck API');
+      if (requestGate.isCurrentReport(ticket.report)) {
+        setError(err instanceof Error ? err.message : 'Unable to reach SkillDeck API');
+      }
     } finally {
-      setLoading(false);
+      if (requestGate.isCurrentReport(ticket.report)) setLoading(false);
     }
-  }, [mode, customPath, includeBuiltin]);
+  }, [query, requestGate]);
 
   useEffect(() => {
     let active = true;
@@ -445,7 +462,7 @@ export function App() {
                   quarantineQueue={hubStatus?.quarantineQueue ?? []}
                   query={query}
                   onRefresh={() => void loadReport()}
-                  onRefreshHub={() => void loadHub()}
+                  onRefreshHub={loadHub}
                 />
               )}
               {activeTab === 'hub' && (
@@ -453,7 +470,7 @@ export function App() {
                   hubStatus={hubStatus}
                   mcpServers={report.mcpServers}
                   query={query}
-                  onRefreshHub={() => void loadHub()}
+                  onRefreshHub={loadHub}
                 />
               )}
               {activeTab === 'skills' && (
