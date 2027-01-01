@@ -3,6 +3,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white)](https://github.com/meat-daemon-404/skill-deck)
 [![CI](https://github.com/meat-daemon-404/skill-deck/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/meat-daemon-404/skill-deck/actions/workflows/ci.yml)
+[![Live Audit Report](https://img.shields.io/badge/Pages-Audit%20Report-4ec48b)](https://meat-daemon-404.github.io/skill-deck/)
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
