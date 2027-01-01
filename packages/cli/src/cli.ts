@@ -6,6 +6,8 @@ import {
   buildSdpack,
   buildSecurityAuditHtml,
   buildSecurityAuditMarkdown,
+  buildSecurityJunitXml,
+  buildSecuritySarifJson,
   createSuperAgentPlan,
   detectLocalAgents,
   diffPolicySnapshots,
@@ -171,6 +173,9 @@ ${c.bold('USAGE')}
 
 ${c.bold('COMMANDS')}
   scan                  Scan Agent Skills (Antigravity/Claude/Cursor/Codex/DSH/ZCode) & MCP configs
+    --format <fmt>      text, json, sarif, or junit (default: text)
+    --out <file>        Write SARIF/JUnit/JSON report to file
+    --strict            Exit non-zero if errors or quarantined skills are detected
   lint                  Audit spec compliance, broken links, and hardcoded secrets
   immune                Run dual-layer Agent-Immune audit (ToxicSkills + agent-immune SQLite/JSONL pitfall antibodies)
   schema                Validate aggregated MCP tool JSON Schemas for collisions & privilege risks
@@ -347,8 +352,52 @@ async function main(): Promise<void> {
   const report = await analyzeWorkspaceAsync(scanOpts);
 
   if (command === 'scan') {
-    if (asJson) {
-      console.log(JSON.stringify(report, null, 2));
+    const rawFormat = asJson
+      ? 'json'
+      : typeof flags.format === 'string'
+        ? flags.format.toLowerCase()
+        : 'text';
+    if (!['text', 'json', 'sarif', 'junit'].includes(rawFormat)) {
+      throw new Error('Error: --format for scan must be text, json, sarif, or junit.');
+    }
+
+    if (rawFormat === 'sarif' || rawFormat === 'junit') {
+      const hub = new SkillDeckHub();
+      const schemaReport = hub.validateHubSchemas();
+      const output =
+        rawFormat === 'sarif'
+          ? buildSecuritySarifJson({ report, schemaReport })
+          : buildSecurityJunitXml({ report, schemaReport });
+      if (typeof flags.out === 'string' && flags.out.trim()) {
+        const dest = path.resolve(flags.out);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.writeFileSync(dest, output, 'utf8');
+        console.log(`Wrote ${rawFormat} security-gate report to ${dest}`);
+      } else {
+        process.stdout.write(output);
+      }
+      if (
+        Boolean(flags.strict) &&
+        (report.summary.errorCount > 0 || report.summary.quarantineSkillCount > 0 || !schemaReport.valid)
+      ) {
+        process.exitCode = 1;
+      }
+      return;
+    }
+
+    if (rawFormat === 'json') {
+      const serialized = `${JSON.stringify(report, null, 2)}\n`;
+      if (typeof flags.out === 'string' && flags.out.trim()) {
+        const dest = path.resolve(flags.out);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.writeFileSync(dest, serialized, 'utf8');
+        console.log(`Wrote json scan report to ${dest}`);
+      } else {
+        process.stdout.write(serialized);
+      }
+      if (Boolean(flags.strict) && (report.summary.errorCount > 0 || report.summary.quarantineSkillCount > 0)) {
+        process.exitCode = 1;
+      }
       return;
     }
 

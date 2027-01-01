@@ -4,6 +4,8 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white)](https://github.com/meat-daemon-404/skill-deck)
 [![CI](https://github.com/meat-daemon-404/skill-deck/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/meat-daemon-404/skill-deck/actions/workflows/ci.yml)
 [![Live Audit Report](https://img.shields.io/badge/Pages-Audit%20Report-4ec48b)](https://meat-daemon-404.github.io/skill-deck/)
+[![SARIF 2.1.0](https://img.shields.io/badge/Pages-SARIF%202.1.0-6ea8fe)](https://meat-daemon-404.github.io/skill-deck/skilldeck.sarif.json)
+[![JUnit XML](https://img.shields.io/badge/Pages-JUnit%20XML-e0a94c)](https://meat-daemon-404.github.io/skill-deck/skilldeck.junit.xml)
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
@@ -31,6 +33,9 @@
 7. **Policy & Security Posture Diff Gate (`packages/core/src/policy-diff.ts`)**
    - Compares two SkillDeck workspace snapshots (health/immunity/token deltas, skill verdict changes, new/removed MCP secret findings, antibody diffs) and fails CI on regressions (`--max-token-delta`, `--strict`).
    - Exposed via `skilldeck diff baseline.json candidate.json [--format text|markdown|json]` and `POST /api/policy/diff`.
+8. **SARIF 2.1.0 & JUnit XML Security-Gate Exporters (`packages/core/src/gate-export.ts`)**
+   - Emits GitHub Code Scanning **SARIF 2.1.0** (`skilldeck scan --demo --format sarif --out skilldeck.sarif.json`) and CI-compatible **JUnit XML** (`skilldeck scan --demo --format junit --out skilldeck.junit.xml`) covering lint issues, Agent-Immune static findings/quarantined skills, and MCP tool schema compliance (`--strict` exits non-zero on errors/quarantines).
+   - Live demo artifacts published on GitHub Pages: [Audit HTML](https://meat-daemon-404.github.io/skill-deck/) · [Audit Markdown](https://meat-daemon-404.github.io/skill-deck/audit-report.md) · [SARIF 2.1.0](https://meat-daemon-404.github.io/skill-deck/skilldeck.sarif.json) · [JUnit XML](https://meat-daemon-404.github.io/skill-deck/skilldeck.junit.xml) · [`.sdpack` Bundle](https://meat-daemon-404.github.io/skill-deck/demo.sdpack).
 
 ## Runtime Firewall Benchmark (1,000 Checks)
 
@@ -76,6 +81,8 @@ node packages/cli/dist/cli.js audit --demo --format html --out ./audit-report.ht
 node packages/cli/dist/cli.js pack --demo --out ./demo.sdpack
 node packages/cli/dist/cli.js verify-pack ./demo.sdpack
 node packages/cli/dist/cli.js scan --demo --json > ./baseline.json
+node packages/cli/dist/cli.js scan --demo --format sarif --out ./skilldeck.sarif.json
+node packages/cli/dist/cli.js scan --demo --format junit --out ./skilldeck.junit.xml
 node packages/cli/dist/cli.js diff ./baseline.json ./baseline.json --format markdown
 node scripts/bench-immune.mjs
 ```

@@ -43,6 +43,7 @@ export * from './schema-validator.js';
 export * from './audit-report.js';
 export * from './sdpack.js';
 export * from './policy-diff.js';
+export * from './gate-export.js';
 
 export function computeTokenBudget(
   skills: SkillRecord[],

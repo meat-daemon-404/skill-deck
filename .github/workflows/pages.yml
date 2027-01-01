@@ -48,6 +48,8 @@ jobs:
           mkdir -p _site
           node packages/cli/dist/cli.js audit --demo --format html --out _site/index.html
           node packages/cli/dist/cli.js audit --demo --format markdown --out _site/audit-report.md
+          node packages/cli/dist/cli.js scan --demo --format sarif --out _site/skilldeck.sarif.json
+          node packages/cli/dist/cli.js scan --demo --format junit --out _site/skilldeck.junit.xml
           node packages/cli/dist/cli.js pack --demo --out _site/demo.sdpack
           node packages/cli/dist/cli.js verify-pack _site/demo.sdpack --strict
           touch _site/.nojekyll

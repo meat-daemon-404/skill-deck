@@ -279,7 +279,7 @@ export function buildSecurityAuditHtml(input: SecurityAuditInput): string {
   <div class="wrap">
     <header>
       <h1>SkillDeck Security Audit Report</h1>
-      <div class="meta">${escapeHtml(d.generatedAt)} · mode: ${escapeHtml(d.mode)}</div>
+      <div class="meta">${escapeHtml(d.generatedAt)} · mode: ${escapeHtml(d.mode)} · <a href="./skilldeck.sarif.json" style="color:var(--info)">SARIF 2.1.0</a> · <a href="./skilldeck.junit.xml" style="color:var(--warn)">JUnit XML</a> · <a href="./audit-report.md" style="color:var(--ok)">Markdown</a> · <a href="./demo.sdpack" style="color:var(--mute)">.sdpack</a></div>
     </header>
 
     <div class="grid">
