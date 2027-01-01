@@ -41,6 +41,8 @@ export * from './superagent.js';
 export * from './superagent-loop.js';
 export * from './schema-validator.js';
 export * from './audit-report.js';
+export * from './sdpack.js';
+export * from './policy-diff.js';
 
 export function computeTokenBudget(
   skills: SkillRecord[],

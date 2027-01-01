@@ -197,7 +197,7 @@ export function buildSecurityAuditMarkdown(input: SecurityAuditInput): string {
     lines.push('_Zero static security findings detected across scanned skills._');
   }
 
-  lines.push('', '_Generated locally by SkillDeck v0.4.0 (zero external CDNs, local-first)._');
+  lines.push('', '_Generated locally by SkillDeck v0.5.0 (zero external CDNs, local-first)._');
   return `${lines.join('\n')}\n`;
 }
 
@@ -321,7 +321,7 @@ export function buildSecurityAuditHtml(input: SecurityAuditInput): string {
       <tbody>${findingRows}</tbody>
     </table>
 
-    <footer>Generated locally by SkillDeck v0.4.0 · zero external CDNs · ${d.antibodies.builtinSecurity} builtin + ${d.antibodies.learnedSecurity} learned antibodies · ${d.antibodies.activePitfallCount} pitfall antibodies</footer>
+    <footer>Generated locally by SkillDeck v0.5.0 · zero external CDNs · ${d.antibodies.builtinSecurity} builtin + ${d.antibodies.learnedSecurity} learned antibodies · ${d.antibodies.activePitfallCount} pitfall antibodies</footer>
   </div>
 </body>
 </html>

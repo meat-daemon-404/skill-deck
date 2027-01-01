@@ -3,15 +3,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   analyzeWorkspaceAsync,
+  buildSdpack,
   buildSecurityAuditHtml,
   buildSecurityAuditMarkdown,
   createSuperAgentPlan,
   detectLocalAgents,
+  diffPolicySnapshots,
   executeWorkflowGraph,
   exportBundle,
+  formatPolicyDiffMarkdown,
   probeLlmEndpoint,
+  readAndVerifySdpackFile,
   runSuperAgentToolLoop,
   simulatePromptRouting,
+  writeSdpackFile,
   type ExportTarget,
   type OpenAiToolDef,
   type ScanOptions,
@@ -57,6 +62,7 @@ const VALUE_FLAGS = new Set([
   'endpoint',
   'model',
   'format',
+  'max-token-delta',
 ]);
 
 function parseArgs(argv: string[]): ParsedArgs {
@@ -158,7 +164,7 @@ function buildScanOptionsFromFlags(flags: ParsedArgs['flags']): ScanOptions {
 
 function printHelp(): void {
   console.log(`
-${c.bold('SkillDeck CLI')} ${c.dim('v0.4.0')} — Local-first SuperAgent Control Tower, MCP Hub & Agent-Immune Shield
+${c.bold('SkillDeck CLI')} ${c.dim('v0.5.0')} — Local-first SuperAgent Control Tower, MCP Hub & Agent-Immune Shield
 
 ${c.bold('USAGE')}
   skilldeck <command> [options]
@@ -178,6 +184,14 @@ ${c.bold('COMMANDS')}
   export                Export sanitized cross-platform bundle (secrets stripped)
     --target <format>   ${EXPORT_TARGETS.join(', ')} (default: claude-code)
     --out <dir>         Write files to this directory; omit for a preview
+  pack                  Export verified .sdpack bundle with SHA-256 integrity manifest
+    --target <format>   Bundle format (default: portable-json)
+    --out <file>        Output .sdpack file path (omit to print JSON)
+  verify-pack <file>    Verify .sdpack SHA-256 manifest, rootHash & path safety (--strict)
+  diff <base> <cand>    Compare two scan JSON snapshots & detect policy regressions
+    --format <fmt>      text, markdown, or json (default: text)
+    --max-token-delta   Fail if always-on startup tokens increase past limit
+    --strict            Fail on warning-level regressions too
   serve                 Launch the local REST API + bilingual Web Control Tower
 
 ${c.bold('COMMON OPTIONS')}
@@ -240,6 +254,92 @@ async function main(): Promise<void> {
       }
     }
     console.log('');
+    return;
+  }
+
+  if (command === 'verify-pack') {
+    const packFile = positionals[0];
+    if (!packFile) {
+      console.error(c.red('Error: Provide a .sdpack path, e.g. skilldeck verify-pack bundle.sdpack'));
+      process.exitCode = 1;
+      return;
+    }
+    const result = readAndVerifySdpackFile(packFile, { strict: Boolean(flags.strict) });
+    if (asJson) {
+      console.log(JSON.stringify(result, null, 2));
+    } else {
+      const status = result.valid ? c.green('VALID') : c.red('INVALID');
+      console.log(
+        `\n${c.bold('SDPack Verification')} — ${status} (${result.checkedFiles} files, ` +
+          `${result.errors.length} errors, ${result.warnings.length} warnings)`,
+      );
+      if (result.rootHash) {
+        console.log(`  rootHash: ${c.dim(result.rootHash)}`);
+      }
+      for (const issue of [...result.errors, ...result.warnings]) {
+        const badge = issue.severity === 'error' ? c.red('ERROR') : c.yellow('WARN ');
+        console.log(`  ${badge} ${c.bold(issue.code)} ${issue.message}`);
+      }
+      console.log('');
+    }
+    if (!result.valid) {
+      process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (command === 'diff') {
+    const baseFile = positionals[0];
+    const candFile = positionals[1];
+    if (!baseFile || !candFile) {
+      console.error(c.red('Error: Usage: skilldeck diff <baseline.json> <candidate.json> [--format text|markdown|json]'));
+      process.exitCode = 1;
+      return;
+    }
+    const baseline = JSON.parse(fs.readFileSync(path.resolve(baseFile), 'utf8').replace(/^\uFEFF/, '')) as Record<string, unknown>;
+    const candidate = JSON.parse(fs.readFileSync(path.resolve(candFile), 'utf8').replace(/^\uFEFF/, '')) as Record<string, unknown>;
+    const rawMaxDelta = flags['max-token-delta'];
+    const maxTokenDelta =
+      typeof rawMaxDelta === 'string' && rawMaxDelta.trim() ? Number(rawMaxDelta) : undefined;
+    if (maxTokenDelta !== undefined && (!Number.isFinite(maxTokenDelta) || maxTokenDelta < 0)) {
+      throw new Error('Error: --max-token-delta must be a non-negative number.');
+    }
+    const diff = diffPolicySnapshots(baseline, candidate, {
+      failOnWarning: Boolean(flags.strict),
+      maxTokenDelta,
+    });
+    const format = asJson
+      ? 'json'
+      : typeof flags.format === 'string'
+        ? flags.format.toLowerCase()
+        : 'text';
+    if (format === 'json') {
+      console.log(JSON.stringify(diff, null, 2));
+    } else if (format === 'markdown' || format === 'md') {
+      process.stdout.write(formatPolicyDiffMarkdown(diff));
+    } else if (format === 'text') {
+      const gate = diff.gatePassed ? c.green('PASS') : c.red('FAIL');
+      const d = diff.scoreDeltas;
+      console.log(
+        `\n${c.bold('SkillDeck Policy Diff')} — Gate: ${gate} ` +
+          `(Health ${d.healthScore >= 0 ? '+' : ''}${d.healthScore}, ` +
+          `Immunity ${d.immunityScore >= 0 ? '+' : ''}${d.immunityScore}, ` +
+          `Tokens ${d.alwaysOnTokens >= 0 ? '+' : ''}${d.alwaysOnTokens})\n`,
+      );
+      for (const r of diff.regressions) {
+        const badge = r.severity === 'error' ? c.red('ERROR') : c.yellow('WARN ');
+        console.log(`  ${badge} ${c.bold(r.code)} ${r.message}`);
+      }
+      for (const imp of diff.improvements) {
+        console.log(`  ${c.green('GOOD ')} ${imp}`);
+      }
+      console.log('');
+    } else {
+      throw new Error('Error: --format must be text, markdown, or json.');
+    }
+    if (!diff.gatePassed) {
+      process.exitCode = 1;
+    }
     return;
   }
 
@@ -554,6 +654,48 @@ async function main(): Promise<void> {
       console.log(`  ${Math.round(m.score * 100)}%  ${c.cyan(m.skillName)} (+${m.bodyTokens}t)`);
     }
     console.log('');
+    return;
+  }
+
+  if (command === 'pack') {
+    const rawTarget = typeof flags.target === 'string' ? flags.target : 'portable-json';
+    if (!EXPORT_TARGETS.includes(rawTarget)) {
+      throw new Error(`Error: --target must be one of: ${EXPORT_TARGETS.join(', ')}.`);
+    }
+    const bundle = buildSdpack({
+      target: rawTarget as ExportTarget,
+      skills: report.skills,
+      mcpServers: report.mcpServers,
+      healthScore: report.summary.healthScore,
+      immunityScore: report.summary.immunityScore,
+    });
+    if (typeof flags.out === 'string' && flags.out.trim()) {
+      const dest = writeSdpackFile(bundle, flags.out);
+      if (asJson) {
+        console.log(
+          JSON.stringify(
+            {
+              out: dest,
+              schema: bundle.schema,
+              fileCount: bundle.summary.fileCount,
+              totalBytes: bundle.summary.totalBytes,
+              redactedSecretCount: bundle.summary.redactedSecretCount,
+              rootHash: bundle.manifest.rootHash,
+            },
+            null,
+            2,
+          ),
+        );
+      } else {
+        console.log(
+          `Packed ${bundle.summary.fileCount} files (${bundle.summary.totalBytes} bytes, ` +
+            `${bundle.summary.redactedSecretCount} secrets redacted) -> ${dest}\n` +
+            `rootHash: ${bundle.manifest.rootHash}`,
+        );
+      }
+    } else {
+      process.stdout.write(`${JSON.stringify(bundle, null, 2)}\n`);
+    }
     return;
   }
 

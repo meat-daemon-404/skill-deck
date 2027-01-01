@@ -37,7 +37,7 @@ describe('@skilldeck/server — REST API v0.2 integration', () => {
     expect(res.status).toBe(200);
     const data = (await res.json()) as { ok: boolean; version: string; demoWorkspaceExists: boolean };
     expect(data.ok).toBe(true);
-    expect(data.version).toBe('0.4.0');
+    expect(data.version).toBe('0.5.0');
     expect(data.demoWorkspaceExists).toBe(true);
   });
 

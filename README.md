@@ -1,4 +1,4 @@
-# Skill Deck (`skill-deck` v0.4.0)
+# Skill Deck (`skill-deck` v0.5.0)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white)](https://github.com/meat-daemon-404/skill-deck)
@@ -24,6 +24,12 @@
 5. **Offline Security Audit Report Exporter (`packages/core/src/audit-report.ts`)**
    - Exports self-contained **Markdown** and **zero-CDN HTML** reports (with inline SVG risk distribution chart and strict `default-src 'none'` CSP) summarizing skills risk tiers, immune interceptions, quarantine statistics, redacted secrets, and schema compliance.
    - Exposed via `skilldeck audit --demo --format html --out audit.html` and `GET/POST /api/immune/audit-report?format=markdown|html|json`.
+6. **Verified `.sdpack` Bundle Export & Integrity Verification (`packages/core/src/sdpack.ts`)**
+   - Packages sanitized cross-platform skills and redacted MCP configs into a deterministic `skilldeck.sdpack.v1` archive with per-file byte sizes, SHA-256 digests, canonical `rootHash`, path-traversal rejection, duplicate guards, and residual secret scanning.
+   - Exposed via `skilldeck pack --demo --out bundle.sdpack`, `skilldeck verify-pack bundle.sdpack [--strict]`, and `POST /api/export/sdpack` + `POST /api/export/verify-sdpack`.
+7. **Policy & Security Posture Diff Gate (`packages/core/src/policy-diff.ts`)**
+   - Compares two SkillDeck workspace snapshots (health/immunity/token deltas, skill verdict changes, new/removed MCP secret findings, antibody diffs) and fails CI on regressions (`--max-token-delta`, `--strict`).
+   - Exposed via `skilldeck diff baseline.json candidate.json [--format text|markdown|json]` and `POST /api/policy/diff`.
 
 ## Runtime Firewall Benchmark (1,000 Checks)
 
@@ -66,6 +72,10 @@ pnpm typecheck
 pnpm test
 node packages/cli/dist/cli.js schema --demo
 node packages/cli/dist/cli.js audit --demo --format html --out ./audit-report.html
+node packages/cli/dist/cli.js pack --demo --out ./demo.sdpack
+node packages/cli/dist/cli.js verify-pack ./demo.sdpack
+node packages/cli/dist/cli.js scan --demo --json > ./baseline.json
+node packages/cli/dist/cli.js diff ./baseline.json ./baseline.json --format markdown
 node scripts/bench-immune.mjs
 ```
 

@@ -6,12 +6,14 @@ import { fileURLToPath } from 'node:url';
 import {
   analyzeWorkspaceAsync,
   applyVaultSync,
+  buildSdpack,
   buildSecurityAuditData,
   buildSecurityAuditHtml,
   buildSecurityAuditMarkdown,
   compileWorkflowToSkill,
   createSuperAgentPlan,
   detectLocalAgents,
+  diffPolicySnapshots,
   distillAndPersistPitfallAntibody,
   executeWorkflowGraph,
   exportBundle,
@@ -33,6 +35,7 @@ import {
   type SuperAgentLlmConfig,
   type ToolSchemaCandidate,
   type WorkflowGraph,
+  verifySdpack,
 } from '@skilldeck/core';
 import { HUB_META_TOOLS, SkillDeckHub } from '@skilldeck/hub';
 
@@ -304,7 +307,7 @@ export function createSkillDeckServer(options: ServerOptions = {}): http.Server 
         sendJson(res, 200, {
           ok: true,
           service: 'skilldeck-server',
-          version: '0.4.0',
+          version: '0.5.0',
           defaultMode,
           demoWorkspaceExists: fs.existsSync(demoWorkspacePath),
         });
@@ -446,6 +449,79 @@ export function createSkillDeckServer(options: ServerOptions = {}): http.Server 
             : report.mcpServers;
 
         sendJson(res, 200, exportBundle(target, selectedSkills, selectedMcps));
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/export/sdpack') {
+        const body = await readJsonBody<{
+          target?: ExportTarget;
+          mode?: string;
+          paths?: string[];
+          includeBuiltin?: boolean;
+          skillIds?: string[];
+          mcpIds?: string[];
+        }>(req);
+        const target: ExportTarget =
+          body.target && VALID_EXPORT_TARGETS.has(body.target) ? body.target : 'portable-json';
+        const scanOpts = buildScanOptions(
+          body.mode,
+          body.paths,
+          Boolean(body.includeBuiltin),
+          demoWorkspacePath,
+          defaultMode,
+          hub.getCustomAntibodies(),
+        );
+        const report = await analyzeWorkspaceAsync(scanOpts);
+        const selectedSkills =
+          Array.isArray(body.skillIds) && body.skillIds.length > 0
+            ? report.skills.filter((s) => body.skillIds!.includes(s.id))
+            : report.skills;
+        const selectedMcps =
+          Array.isArray(body.mcpIds) && body.mcpIds.length > 0
+            ? report.mcpServers.filter((m) => body.mcpIds!.includes(m.id))
+            : report.mcpServers;
+        sendJson(
+          res,
+          200,
+          buildSdpack({
+            target,
+            skills: selectedSkills,
+            mcpServers: selectedMcps,
+            healthScore: report.summary.healthScore,
+            immunityScore: report.summary.immunityScore,
+          }),
+        );
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/export/verify-sdpack') {
+        const body = await readJsonBody<{ bundle?: unknown; strict?: boolean }>(req);
+        const payload = body && Object.hasOwn(body, 'bundle') ? body.bundle : body;
+        const result = verifySdpack(payload, { strict: Boolean(body?.strict) });
+        sendJson(res, result.valid ? 200 : 400, result);
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/policy/diff') {
+        const body = await readJsonBody<{
+          baseline?: Record<string, unknown>;
+          candidate?: Record<string, unknown>;
+          failOnWarning?: boolean;
+          maxTokenDelta?: number;
+        }>(req);
+        if (!body.baseline || !body.candidate) {
+          sendJson(res, 400, { error: 'Provide both `baseline` and `candidate` policy snapshots.' });
+          return;
+        }
+        try {
+          const diff = diffPolicySnapshots(body.baseline, body.candidate, {
+            failOnWarning: Boolean(body.failOnWarning),
+            maxTokenDelta: body.maxTokenDelta,
+          });
+          sendJson(res, 200, diff);
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : String(err) });
+        }
         return;
       }
 

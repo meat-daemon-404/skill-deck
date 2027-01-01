@@ -42,6 +42,10 @@ jobs:
           node packages/cli/dist/cli.js agents
           node packages/cli/dist/cli.js schema --demo
           node packages/cli/dist/cli.js audit --demo --format html > /dev/null
+          node packages/cli/dist/cli.js pack --demo --out /tmp/demo.sdpack
+          node packages/cli/dist/cli.js verify-pack /tmp/demo.sdpack
+          node packages/cli/dist/cli.js scan --demo --json > /tmp/base.json
+          node packages/cli/dist/cli.js diff /tmp/base.json /tmp/base.json --format markdown > /dev/null
           node packages/cli/dist/cli.js budget --demo
           node packages/cli/dist/cli.js conflicts --demo
           node packages/cli/dist/cli.js route --demo "Deploy a Cloudflare Worker with Supabase auth"
