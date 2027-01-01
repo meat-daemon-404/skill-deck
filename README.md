@@ -16,8 +16,27 @@
    - Multiplexes multiple upstream MCP servers behind a single local endpoint with per-tool latency telemetry, schema deduplication, and token cost caps.
 3. **Native `agent-immune` v3.0.0 Dual-Layer Shield (`packages/core/src/agent-immune-bridge.ts`)**
    - **7-Platform Immune Store Discovery**: Automatically locates and federates SQLite antibody stores across DSH, Claude Code, Cursor, Codex, ZCode, Windsurf, and Gemini CLI (`discoverAgentImmuneStores`, `federateAgentImmuneRules`).
-   - **Project DNA Lockfile Sync**: Compiles and verifies `.immune/vaccine.lock.json` (`compileVaccineLockfile`, `verifyVaccineLockfile`, `applyVaccineLockfile`) with SHA-256 integrity checks.
+   - **Project DNA Lockfile Sync**: Compiles and verifies `.immune/vaccine.lock.json` (`compileVaccineLockfile`, `verifyVaccineLockfile`, `applyVaccineLockfile`) with fail-closed SHA-256 integrity checks.
    - **Pre-Flight Tool Interceptor**: Evaluates every tool call before execution (`preflightCheckToolCall`) with a 0–100 blast-radius score (`allow` / `warn` / `rewrite` / `block`) and safe command rewriting.
+4. **MCP Tool Schema Compliance Validator (`packages/core/src/schema-validator.ts`)**
+   - Validates aggregated MCP tool JSON Schemas for missing/invalid `type` fields, undeclared `required` properties, duplicate tool names, case/separator parameter collisions, prototype-pollution keys (`__proto__`, `constructor`, `prototype`), and unconstrained high-privilege parameters.
+   - Exposed via `skilldeck schema [--strict] [--json]` and `GET/POST /api/hub/validate-schemas`.
+5. **Offline Security Audit Report Exporter (`packages/core/src/audit-report.ts`)**
+   - Exports self-contained **Markdown** and **zero-CDN HTML** reports (with inline SVG risk distribution chart and strict `default-src 'none'` CSP) summarizing skills risk tiers, immune interceptions, quarantine statistics, redacted secrets, and schema compliance.
+   - Exposed via `skilldeck audit --demo --format html --out audit.html` and `GET/POST /api/immune/audit-report?format=markdown|html|json`.
+
+## Runtime Firewall Benchmark (1,000 Checks)
+
+Run `node scripts/bench-immune.mjs` after `pnpm build`:
+
+| Metric | Value (`node v24.20.0`, win32) |
+| --- | ---: |
+| Total Time (1,000 checks) | `6.09 ms` |
+| Throughput | `164,123 ops/s` |
+| Mean Latency | `5.92 µs` |
+| P50 Latency | `3.80 µs` |
+| P95 Latency | `9.50 µs` |
+| P99 Latency | `32.30 µs` |
 
 ## Monorepo Architecture
 
@@ -45,6 +64,9 @@ pnpm install --frozen-lockfile
 pnpm build
 pnpm typecheck
 pnpm test
+node packages/cli/dist/cli.js schema --demo
+node packages/cli/dist/cli.js audit --demo --format html --out ./audit-report.html
+node scripts/bench-immune.mjs
 ```
 
 ## License

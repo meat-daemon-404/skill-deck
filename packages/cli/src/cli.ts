@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   analyzeWorkspaceAsync,
+  buildSecurityAuditHtml,
+  buildSecurityAuditMarkdown,
   createSuperAgentPlan,
   detectLocalAgents,
   executeWorkflowGraph,
@@ -54,6 +56,7 @@ const VALUE_FLAGS = new Set([
   'limit',
   'endpoint',
   'model',
+  'format',
 ]);
 
 function parseArgs(argv: string[]): ParsedArgs {
@@ -155,7 +158,7 @@ function buildScanOptionsFromFlags(flags: ParsedArgs['flags']): ScanOptions {
 
 function printHelp(): void {
   console.log(`
-${c.bold('SkillDeck CLI')} ${c.dim('v0.2.0')} — Local-first SuperAgent Control Tower, MCP Hub & Agent-Immune Shield
+${c.bold('SkillDeck CLI')} ${c.dim('v0.4.0')} — Local-first SuperAgent Control Tower, MCP Hub & Agent-Immune Shield
 
 ${c.bold('USAGE')}
   skilldeck <command> [options]
@@ -164,6 +167,8 @@ ${c.bold('COMMANDS')}
   scan                  Scan Agent Skills (Antigravity/Claude/Cursor/Codex/DSH/ZCode) & MCP configs
   lint                  Audit spec compliance, broken links, and hardcoded secrets
   immune                Run dual-layer Agent-Immune audit (ToxicSkills + agent-immune SQLite/JSONL pitfall antibodies)
+  schema                Validate aggregated MCP tool JSON Schemas for collisions & privilege risks
+  audit                 Export self-contained offline security audit report (markdown or zero-CDN html)
   budget                Analyze always-on startup vs. on-demand context token costs
   conflicts             Detect overlapping bilingual trigger phrases across skills
   route "<prompt>"      Simulate which skills activate for a user prompt
@@ -434,6 +439,69 @@ async function main(): Promise<void> {
     const strict = Boolean(flags.strict);
     if (report.summary.errorCount > 0 || (strict && report.summary.warningCount > 0)) {
       process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (command === 'schema') {
+    const hub = new SkillDeckHub();
+    const result = hub.validateHubSchemas();
+    if (asJson) {
+      console.log(JSON.stringify(result, null, 2));
+    } else {
+      console.log(
+        `\n${c.bold('MCP Tool Schema Compliance')} — Score ${c.bold(`${result.complianceScore}/100`)} ` +
+          `(${result.checkedTools} tools, ${result.errorCount} errors, ${result.warningCount} warnings, ${result.infoCount} info)\n`,
+      );
+      for (const issue of result.issues) {
+        const badge =
+          issue.severity === 'error'
+            ? c.red('ERROR')
+            : issue.severity === 'warning'
+              ? c.yellow('WARN ')
+              : c.dim('INFO ');
+        console.log(`  ${badge} ${c.bold(issue.code)} [${issue.toolName}${issue.parameter ? `.${issue.parameter}` : ''}] ${issue.message}`);
+      }
+      console.log('');
+    }
+    if (!result.valid || (Boolean(flags.strict) && result.warningCount > 0)) {
+      process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (command === 'audit') {
+    const format = typeof flags.format === 'string' ? flags.format.toLowerCase() : 'markdown';
+    if (format !== 'markdown' && format !== 'html') {
+      throw new Error('Error: --format must be markdown or html.');
+    }
+    const hub = new SkillDeckHub();
+    const snap = hub.getStatusSnapshot(report);
+    const schemaReport = hub.validateHubSchemas();
+    const blockedTraceCount = snap.traces.filter(
+      (t) => t.status === 'blocked' || t.status === 'quarantined',
+    ).length;
+    const output =
+      format === 'html'
+        ? buildSecurityAuditHtml({
+            report,
+            quarantineQueue: snap.quarantineQueue,
+            blockedTraceCount,
+            schemaReport,
+          })
+        : buildSecurityAuditMarkdown({
+            report,
+            quarantineQueue: snap.quarantineQueue,
+            blockedTraceCount,
+            schemaReport,
+          });
+    if (typeof flags.out === 'string' && flags.out.trim()) {
+      const dest = path.resolve(flags.out);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, output, 'utf8');
+      console.log(`Wrote ${format} security audit report to ${dest}`);
+    } else {
+      process.stdout.write(output);
     }
     return;
   }

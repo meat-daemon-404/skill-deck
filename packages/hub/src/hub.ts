@@ -14,11 +14,14 @@ import {
   scanContentForThreats,
   simulatePromptRouting,
   synthesizeAntibody,
+  validateToolSchemas,
   type HubTraceEvent,
   type ImmuneAntibody,
   type QuarantineItem,
   type RuntimeCallWindowItem,
   type ScanOptions,
+  type SchemaValidationReport,
+  type ToolSchemaCandidate,
   type WorkspaceReport,
 } from '@skilldeck/core';
 import {
@@ -191,6 +194,16 @@ export class SkillDeckHub {
 
   public getCustomAntibodies(): ImmuneAntibody[] {
     return this.customAntibodies;
+  }
+
+  public validateHubSchemas(extraTools: ToolSchemaCandidate[] = []): SchemaValidationReport {
+    const metaCandidates: ToolSchemaCandidate[] = HUB_META_TOOLS.map((t) => ({
+      name: t.name,
+      serverName: 'skilldeck-hub',
+      description: t.description,
+      inputSchema: t.inputSchema,
+    }));
+    return validateToolSchemas([...metaCandidates, ...extraTools]);
   }
 
   public getAllSecurityAntibodies(): ImmuneAntibody[] {

@@ -39,6 +39,8 @@ export * from './agent-immune-bridge.js';
 export * from './vault.js';
 export * from './superagent.js';
 export * from './superagent-loop.js';
+export * from './schema-validator.js';
+export * from './audit-report.js';
 
 export function computeTokenBudget(
   skills: SkillRecord[],

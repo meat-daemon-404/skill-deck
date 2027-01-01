@@ -6,6 +6,9 @@ import { fileURLToPath } from 'node:url';
 import {
   analyzeWorkspaceAsync,
   applyVaultSync,
+  buildSecurityAuditData,
+  buildSecurityAuditHtml,
+  buildSecurityAuditMarkdown,
   compileWorkflowToSkill,
   createSuperAgentPlan,
   detectLocalAgents,
@@ -28,6 +31,7 @@ import {
   type OpenAiToolDef,
   type ScanOptions,
   type SuperAgentLlmConfig,
+  type ToolSchemaCandidate,
   type WorkflowGraph,
 } from '@skilldeck/core';
 import { HUB_META_TOOLS, SkillDeckHub } from '@skilldeck/hub';
@@ -300,7 +304,7 @@ export function createSkillDeckServer(options: ServerOptions = {}): http.Server 
         sendJson(res, 200, {
           ok: true,
           service: 'skilldeck-server',
-          version: '0.2.0',
+          version: '0.4.0',
           defaultMode,
           demoWorkspaceExists: fs.existsSync(demoWorkspacePath),
         });
@@ -536,6 +540,85 @@ export function createSkillDeckServer(options: ServerOptions = {}): http.Server 
           'Content-Disposition': 'attachment; filename="rules.jsonl"',
         });
         res.end(jsonl);
+        return;
+      }
+
+      if ((req.method === 'GET' || req.method === 'POST') && pathname === '/api/hub/validate-schemas') {
+        const extraTools =
+          req.method === 'POST'
+            ? ((await readJsonBody<{ tools?: ToolSchemaCandidate[] }>(req)).tools ?? [])
+            : [];
+        if (!Array.isArray(extraTools)) {
+          sendJson(res, 400, { error: '`tools` must be an array of tool schema definitions.' });
+          return;
+        }
+        sendJson(res, 200, hub.validateHubSchemas(extraTools));
+        return;
+      }
+
+      if ((req.method === 'GET' || req.method === 'POST') && pathname === '/api/immune/audit-report') {
+        const body =
+          req.method === 'POST'
+            ? await readJsonBody<{
+                format?: string;
+                mode?: string;
+                paths?: string[];
+                includeBuiltin?: boolean;
+                tools?: ToolSchemaCandidate[];
+              }>(req)
+            : {};
+        const format = String(body.format ?? url.searchParams.get('format') ?? 'markdown').toLowerCase();
+        if (format !== 'markdown' && format !== 'html' && format !== 'json') {
+          sendJson(res, 400, { error: '`format` must be markdown, html, or json.' });
+          return;
+        }
+        const scanOpts =
+          req.method === 'POST'
+            ? buildScanOptions(
+                body.mode,
+                body.paths,
+                Boolean(body.includeBuiltin),
+                demoWorkspacePath,
+                defaultMode,
+                hub.getCustomAntibodies(),
+              )
+            : getScanOptsFromQuery();
+        const report = await analyzeWorkspaceAsync(scanOpts);
+        const snap = hub.getStatusSnapshot(report);
+        const extraTools = Array.isArray(body.tools) ? body.tools : [];
+        const schemaReport = hub.validateHubSchemas(extraTools);
+        const blockedTraceCount = snap.traces.filter(
+          (t) => t.status === 'blocked' || t.status === 'quarantined',
+        ).length;
+        const auditInput = {
+          report,
+          quarantineQueue: snap.quarantineQueue,
+          blockedTraceCount,
+          schemaReport,
+        };
+
+        if (format === 'json') {
+          sendJson(res, 200, buildSecurityAuditData(auditInput));
+          return;
+        }
+        if (format === 'html') {
+          const html = buildSecurityAuditHtml(auditInput);
+          res.writeHead(200, {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+            'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:;",
+          });
+          res.end(html);
+          return;
+        }
+        const md = buildSecurityAuditMarkdown(auditInput);
+        res.writeHead(200, {
+          'Content-Type': 'text/markdown; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        res.end(md);
         return;
       }
 
