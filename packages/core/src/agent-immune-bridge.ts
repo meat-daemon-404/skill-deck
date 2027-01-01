@@ -290,7 +290,14 @@ export function readAntibodiesFromVaccineLock(lockPath: string): {
   try {
     const parsed = JSON.parse(fs.readFileSync(lockPath, 'utf8')) as DnaVaccineLockfile;
     const verification = verifyVaccineLockfile(parsed);
-    const rows: PitfallAntibody[] = (parsed.antibodies ?? []).map((entry, idx) => {
+    if (!verification.valid) {
+      return {
+        rows: [],
+        verified: false,
+        error: verification.reason ?? 'vaccine.lock.json integrity verification failed',
+      };
+    }
+    const rows: PitfallAntibody[] = parsed.antibodies.map((entry, idx) => {
       const hash = createHash('sha256')
         .update(`${entry.trigger_pattern}|${entry.symptom}|${entry.prescription}`)
         .digest('hex')

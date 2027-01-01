@@ -1,14 +1,16 @@
-import { createHash } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
   analyzeWorkspaceAsync,
+  computeRuntimeCallFingerprint,
   detectLocalAgents,
   distillAndPersistPitfallAntibody,
   evaluateRuntimeToolCall,
   getBuiltinAntibodies,
   recallPitfallAntibodies,
+  redactToolArgsValue,
   scanContentForThreats,
   simulatePromptRouting,
   synthesizeAntibody,
@@ -167,14 +169,22 @@ export class SkillDeckHub {
   }
 
   private saveCustomAntibodies(): void {
+    const dir = path.dirname(this.antibodiesFilePath);
+    const tmp = `${this.antibodiesFilePath}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
     try {
-      fs.mkdirSync(path.dirname(this.antibodiesFilePath), { recursive: true });
+      fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(
-        this.antibodiesFilePath,
+        tmp,
         `${JSON.stringify(this.customAntibodies, null, 2)}\n`,
         'utf8',
       );
+      fs.renameSync(tmp, this.antibodiesFilePath);
     } catch {
+      try {
+        if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+      } catch {
+        // Best-effort cleanup
+      }
       // Ignore write failures in read-only test sandboxes
     }
   }
@@ -480,10 +490,28 @@ export class SkillDeckHub {
     }
 
     if (toolName === 'skilldeck_record_pitfall') {
+      const triggerPattern = String(rawArgs.trigger_pattern ?? '').trim();
+      const prescription = String(rawArgs.prescription ?? '').trim();
+      if (!triggerPattern || !prescription) {
+        const trace = this.recordTrace({
+          source,
+          serverName: 'agent-immune',
+          toolName,
+          durationMs: Math.max(1, Date.now() - start),
+          status: 'error',
+          immuneAction: 'allow',
+          summary: 'Rejected pitfall recording: trigger_pattern and prescription are required.',
+        });
+        return {
+          ok: false,
+          contentText: 'Both `trigger_pattern` and `prescription` must be non-empty strings.',
+          trace,
+        };
+      }
       const created = distillAndPersistPitfallAntibody({
-        trigger_pattern: String(rawArgs.trigger_pattern ?? ''),
+        trigger_pattern: triggerPattern,
         symptom: String(rawArgs.symptom ?? ''),
-        prescription: String(rawArgs.prescription ?? ''),
+        prescription,
         tool_name: rawArgs.tool_name ? String(rawArgs.tool_name) : 'Bash',
       });
       const trace = this.recordTrace({
@@ -544,9 +572,11 @@ export class SkillDeckHub {
       const serverName = String(rawArgs.serverName ?? '').trim();
       const targetTool = String(rawArgs.toolName ?? '').trim();
       const toolArgs =
-        rawArgs.arguments && typeof rawArgs.arguments === 'object'
+        rawArgs.arguments && typeof rawArgs.arguments === 'object' && !Array.isArray(rawArgs.arguments)
           ? (rawArgs.arguments as Record<string, unknown>)
           : {};
+      const safeRedactedArgs = redactToolArgsValue(toolArgs);
+      const safeArgsPreview = JSON.stringify(safeRedactedArgs).slice(0, 160);
       const dryRun = Boolean(rawArgs.dryRun);
 
       // Runtime Agent-Immune Firewall Gate!
@@ -559,8 +589,7 @@ export class SkillDeckHub {
         requireApprovalForHighRisk: this.requireApprovalForHighRisk,
       });
 
-      const payloadSig = `${serverName}.${targetTool} ${JSON.stringify(toolArgs)}`;
-      const fp = createHash('sha256').update(payloadSig).digest('hex').slice(0, 16);
+      const fp = computeRuntimeCallFingerprint(serverName, targetTool, toolArgs);
       this.recentCallWindow = [
         ...this.recentCallWindow.filter((c) => Date.now() - c.timestamp <= 30_000),
         { fingerprint: fp, timestamp: Date.now() },
@@ -574,7 +603,7 @@ export class SkillDeckHub {
             source: source === 'mcp-stdio' || source === 'hub-api' ? 'hub' : source,
             serverName,
             toolName: targetTool,
-            redactedArgs: toolArgs,
+            redactedArgs: safeRedactedArgs,
             reason: fw.reason,
             matchedRules: fw.matchedRules,
             threatScore: fw.threatScore,
@@ -592,7 +621,7 @@ export class SkillDeckHub {
           status: fw.action === 'quarantine' ? 'quarantined' : 'blocked',
           immuneAction: fw.action,
           summary: `${fw.reason} [${fw.matchedRules.join(', ')}]`,
-          redactedArgsPreview: JSON.stringify(toolArgs).slice(0, 160),
+          redactedArgsPreview: safeArgsPreview,
         });
         return {
           ok: false,
@@ -625,7 +654,7 @@ export class SkillDeckHub {
           status: 'dry-run',
           immuneAction: 'allow',
           summary: `[Dry-Run] Firewall ALLOW for ${serverName}.${targetTool}`,
-          redactedArgsPreview: JSON.stringify(toolArgs).slice(0, 160),
+          redactedArgsPreview: safeArgsPreview,
         });
         return {
           ok: true,
@@ -661,7 +690,7 @@ export class SkillDeckHub {
         summary: invoked.ok
           ? `Executed ${serverName}.${targetTool} in ${invoked.latencyMs}ms`
           : `Failed: ${invoked.output.slice(0, 120)}`,
-        redactedArgsPreview: JSON.stringify(toolArgs).slice(0, 160),
+        redactedArgsPreview: safeArgsPreview,
         resultPreview: outputText.slice(0, 240),
       });
       return { ok: invoked.ok, contentText: outputText, trace };

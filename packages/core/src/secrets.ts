@@ -11,7 +11,10 @@ export function sanitizeDisplayPath(filePath: string): string {
   const normHome = home.replace(/\\/g, '/').replace(/\/+$/, '');
   const normPath = filePath.replace(/\\/g, '/');
   if (normPath.toLowerCase().startsWith(normHome.toLowerCase())) {
-    return `~${normPath.slice(normHome.length)}`;
+    const nextChar = normPath[normHome.length];
+    if (nextChar === undefined || nextChar === '/') {
+      return `~${normPath.slice(normHome.length)}`;
+    }
   }
   return filePath;
 }
@@ -31,6 +34,7 @@ const KNOWN_SECRET_PATTERNS: SecretPattern[] = [
   { name: 'Slack Token', regex: /\bxox[baprs]-[A-Za-z0-9-]{16,}\b/ },
   { name: 'Stripe Secret Key', regex: /\bsk_(?:live|test)_[0-9a-zA-Z]{20,}\b/ },
   { name: 'JWT / Bearer Token', regex: /\beyJ[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{8,}\b/ },
+  { name: 'Private Key Block', regex: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/ },
   { name: 'Database Connection Password', regex: /\b(?:postgres|postgresql|mysql|mongodb(?:\+srv)?|redis):\/\/[^:\s/]+:[^@\s/]{4,}@/i },
 ];
 
@@ -138,4 +142,38 @@ export function redactMcpArgs(args: string[]): {
   });
 
   return { redactedArgs, findings };
+}
+
+/**
+ * Recursively redacts secret values and sensitive keys inside arbitrary tool-call arguments
+ * before storing them in quarantine queues, trace logs, or SSE broadcasts.
+ */
+export function redactToolArgsValue(
+  input: unknown,
+  seen = new WeakSet<object>(),
+  keyHint?: string,
+): unknown {
+  if (input === null || input === undefined) return input;
+  if (typeof input === 'string') {
+    const check = detectSecretInValue(input, keyHint);
+    if (check.matched) {
+      return `[REDACTED:${maskSecret(input)}]`;
+    }
+    return input;
+  }
+  if (typeof input !== 'object') return input;
+  if (seen.has(input)) return '[Circular]';
+  seen.add(input);
+  try {
+    if (Array.isArray(input)) {
+      return input.map((item) => redactToolArgsValue(item, seen, keyHint));
+    }
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
+      out[k] = redactToolArgsValue(v, seen, k);
+    }
+    return out;
+  } finally {
+    seen.delete(input);
+  }
 }

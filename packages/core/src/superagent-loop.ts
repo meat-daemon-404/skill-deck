@@ -56,9 +56,9 @@ export async function probeLlmEndpoint(
     return { ok: false, endpoint: base, latencyMs: 0, models: [], error: 'Endpoint URL is required.' };
   }
 
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (apiKey?.trim()) {
       headers.Authorization = `Bearer ${apiKey.trim()}`;
@@ -69,7 +69,6 @@ export async function probeLlmEndpoint(
       headers,
       signal: controller.signal,
     });
-    clearTimeout(timer);
 
     const latencyMs = Math.max(1, Date.now() - start);
     if (!res.ok) {
@@ -113,6 +112,8 @@ export async function probeLlmEndpoint(
       models: [],
       error: err instanceof Error ? err.message : String(err),
     };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -223,7 +224,10 @@ export async function runSuperAgentToolLoop(params: {
   const start = Date.now();
   const base = normalizeBaseUrl(params.llm.endpoint);
   const model = params.llm.model.trim();
-  const maxTurns = Math.max(1, Math.min(10, params.llm.maxTurns ?? 6));
+  const rawMaxTurns = Number(params.llm.maxTurns);
+  const maxTurns = Number.isFinite(rawMaxTurns)
+    ? Math.max(1, Math.min(10, Math.floor(rawMaxTurns)))
+    : 6;
   const timeoutMs = params.llm.timeoutMs ?? 60_000;
 
   const usage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
@@ -343,8 +347,10 @@ export async function runSuperAgentToolLoop(params: {
       };
     }
 
-    const toolCalls = assistantMsg.tool_calls;
-    if (!toolCalls || toolCalls.length === 0) {
+    const rawToolCalls = assistantMsg.tool_calls;
+    if (!Array.isArray(rawToolCalls) || rawToolCalls.length === 0) {
+      const rawContent = assistantMsg.content;
+      const contentText = typeof rawContent === 'string' ? rawContent.trim() : '';
       return {
         ok: true,
         goal: params.goal,
@@ -355,21 +361,38 @@ export async function runSuperAgentToolLoop(params: {
         totalDurationMs: Math.max(1, Date.now() - start),
         usage,
         toolTraces,
-        finalAnswer: assistantMsg.content?.trim() || '(Model returned empty text)',
+        finalAnswer: contentText || '(Model returned empty text)',
       };
     }
+
+    // Normalize missing IDs/types from OpenAI-compatible servers (e.g. Ollama)
+    const toolCalls = rawToolCalls.map((tc, idx) => ({
+      id: typeof tc.id === 'string' && tc.id.trim() ? tc.id : `call_${turn}_${idx + 1}`,
+      type: 'function' as const,
+      function: {
+        name: String(tc.function?.name ?? ''),
+        arguments:
+          typeof tc.function?.arguments === 'string'
+            ? tc.function.arguments
+            : JSON.stringify(tc.function?.arguments ?? {}),
+      },
+    }));
 
     // Record assistant tool_calls message, then execute each requested Hub tool under Agent-Immune guardrails
     messages.push({
       role: 'assistant',
-      content: assistantMsg.content ?? null,
+      content: typeof assistantMsg.content === 'string' ? assistantMsg.content : null,
       tool_calls: toolCalls,
     });
 
     for (const tc of toolCalls) {
       let parsedArgs: Record<string, unknown> = {};
       try {
-        parsedArgs = tc.function.arguments ? (JSON.parse(tc.function.arguments) as Record<string, unknown>) : {};
+        const parsed = tc.function.arguments ? JSON.parse(tc.function.arguments) : {};
+        parsedArgs =
+          parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+            ? (parsed as Record<string, unknown>)
+            : {};
       } catch {
         parsedArgs = {};
       }

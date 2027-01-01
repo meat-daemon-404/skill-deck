@@ -98,15 +98,28 @@ function setLocalCors(req: IncomingMessage, res: ServerResponse): void {
   }
 }
 
+class HttpError extends Error {
+  constructor(
+    public readonly statusCode: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'HttpError';
+  }
+}
+
 async function readJsonBody<T>(req: IncomingMessage, maxBytes = 1024 * 1024): Promise<T> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
+    let rejected = false;
 
     req.on('data', (chunk: Buffer) => {
+      if (rejected) return;
       total += chunk.length;
       if (total > maxBytes) {
-        reject(new Error('Request payload exceeds maximum allowed size (1 MB).'));
+        rejected = true;
+        reject(new HttpError(413, 'Request payload exceeds maximum allowed size (1 MB).'));
         req.destroy();
         return;
       }
@@ -114,15 +127,18 @@ async function readJsonBody<T>(req: IncomingMessage, maxBytes = 1024 * 1024): Pr
     });
 
     req.on('end', () => {
+      if (rejected) return;
       try {
         const raw = Buffer.concat(chunks).toString('utf8');
         resolve((raw.trim() ? JSON.parse(raw) : {}) as T);
       } catch {
-        reject(new Error('Invalid JSON request body.'));
+        reject(new HttpError(400, 'Invalid JSON request body.'));
       }
     });
 
-    req.on('error', (err) => reject(err));
+    req.on('error', (err) => {
+      if (!rejected) reject(err);
+    });
   });
 }
 
@@ -191,12 +207,24 @@ function serveStaticFile(
   webDistPath: string,
   res: ServerResponse,
 ): boolean {
-  const decoded = decodeURIComponent(reqPath.split('?')[0] ?? '/');
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(reqPath.split('?')[0] ?? '/');
+  } catch {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Bad Request');
+    return true;
+  }
+  if (decoded.includes('\0')) {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Bad Request');
+    return true;
+  }
   const safeRelative = decoded === '/' ? 'index.html' : decoded.replace(/^\/+/, '');
   const candidate = path.resolve(webDistPath, safeRelative);
   const resolvedBase = path.resolve(webDistPath);
 
-  if (!candidate.startsWith(resolvedBase)) {
+  if (candidate !== resolvedBase && !candidate.startsWith(resolvedBase + path.sep)) {
     res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Forbidden');
     return true;
@@ -238,7 +266,13 @@ export function createSkillDeckServer(options: ServerOptions = {}): http.Server 
       return;
     }
 
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    let url: URL;
+    try {
+      url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    } catch {
+      sendJson(res, 400, { error: 'Malformed request URL.' });
+      return;
+    }
     const pathname = url.pathname;
 
     const getScanOptsFromQuery = (): ScanOptions => {
@@ -520,10 +554,23 @@ export function createSkillDeckServer(options: ServerOptions = {}): http.Server 
         });
         res.write(`event: ready\ndata: ${JSON.stringify({ ok: true })}\n\n`);
         const unsubscribe = hub.subscribe((ev) => {
-          res.write(`event: ${ev.kind}\ndata: ${JSON.stringify(ev.data)}\n\n`);
+          if (res.writableEnded || res.destroyed) return;
+          try {
+            res.write(`event: ${ev.kind}\ndata: ${JSON.stringify(ev.data)}\n\n`);
+          } catch {
+            // Ignore write errors on disconnecting SSE clients
+          }
         });
         const heartbeat = setInterval(() => {
-          res.write(': keepalive\n\n');
+          if (res.writableEnded || res.destroyed) {
+            clearInterval(heartbeat);
+            return;
+          }
+          try {
+            res.write(': keepalive\n\n');
+          } catch {
+            clearInterval(heartbeat);
+          }
         }, 20_000);
         req.on('close', () => {
           clearInterval(heartbeat);
@@ -605,7 +652,16 @@ export function createSkillDeckServer(options: ServerOptions = {}): http.Server 
           sendJson(res, 400, { error: '`id` and `decision` are required.' });
           return;
         }
-        sendJson(res, 200, hub.resolveQuarantine(body.id, body.decision));
+        if (body.decision !== 'approve' && body.decision !== 'reject' && body.decision !== 'immunize') {
+          sendJson(res, 400, { error: '`decision` must be approve, reject, or immunize.' });
+          return;
+        }
+        try {
+          sendJson(res, 200, hub.resolveQuarantine(body.id, body.decision));
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Quarantine item not found.';
+          throw new HttpError(404, msg);
+        }
         return;
       }
 
@@ -822,8 +878,9 @@ export function createSkillDeckServer(options: ServerOptions = {}): http.Server 
 
       sendJson(res, 404, { error: `Route not found: ${req.method} ${pathname}` });
     } catch (error) {
+      const status = error instanceof HttpError ? error.statusCode : 500;
       const message = error instanceof Error ? error.message : 'Internal server error';
-      sendJson(res, 500, { error: message });
+      sendJson(res, status, { error: message });
     }
   });
 }

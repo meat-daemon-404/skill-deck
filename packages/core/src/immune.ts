@@ -383,6 +383,46 @@ export interface RuntimeCallWindowItem {
   timestamp: number;
 }
 
+/**
+ * Order-independent canonical JSON serializer so `{a:1,b:2}` and `{b:2,a:1}`
+ * produce the same loop-detection fingerprint.
+ */
+export function canonicalJsonForFingerprint(value: unknown, seen = new WeakSet<object>()): string {
+  if (value === null || value === undefined) return 'null';
+  const t = typeof value;
+  if (t === 'number') return Number.isFinite(value as number) ? JSON.stringify(value) : 'null';
+  if (t === 'boolean' || t === 'string') return JSON.stringify(value);
+  if (t === 'bigint') return JSON.stringify((value as bigint).toString());
+  if (t !== 'object') return 'null';
+  if (seen.has(value as object)) return '"[Circular]"';
+  seen.add(value as object);
+  try {
+    if (Array.isArray(value)) {
+      return `[${value.map((item) => canonicalJsonForFingerprint(item, seen)).join(',')}]`;
+    }
+    const obj = value as Record<string, unknown>;
+    const keys = Object.keys(obj)
+      .filter((k) => obj[k] !== undefined)
+      .sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJsonForFingerprint(obj[k], seen)}`).join(',')}}`;
+  } finally {
+    seen.delete(value as object);
+  }
+}
+
+export function computeRuntimeCallFingerprint(
+  serverName: string,
+  toolName: string,
+  args: unknown,
+): string {
+  const serializedArgs =
+    typeof args === 'string' ? args : canonicalJsonForFingerprint(args ?? {});
+  return createHash('sha256')
+    .update(`${serverName}.${toolName} ${serializedArgs}`)
+    .digest('hex')
+    .slice(0, 16);
+}
+
 const HIGH_RISK_TOOL_RE =
   /(?:delete|drop|truncate|destroy|exec|shell|bash|powershell|cmd|run_command|write_file|chmod|chown|transfer|pay|send_email|publish)/i;
 
@@ -403,12 +443,11 @@ export function evaluateRuntimeToolCall(params: {
   requireApprovalForHighRisk?: boolean;
 }): ImmuneFirewallDecision {
   const serializedArgs =
-    typeof params.args === 'string' ? params.args : JSON.stringify(params.args ?? {});
-  const payload = `${params.serverName}.${params.toolName} ${serializedArgs}`;
+    typeof params.args === 'string' ? params.args : canonicalJsonForFingerprint(params.args ?? {});
 
   // 1. Runaway loop circuit breaker
   const now = Date.now();
-  const fp = createHash('sha256').update(payload).digest('hex').slice(0, 16);
+  const fp = computeRuntimeCallFingerprint(params.serverName, params.toolName, params.args);
   const recentSameCount = (params.recentCalls ?? []).filter(
     (c) => c.fingerprint === fp && now - c.timestamp <= 30_000,
   ).length;

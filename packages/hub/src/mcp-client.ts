@@ -254,7 +254,10 @@ export async function invokeDownstreamMcpTool(
     try {
       const res = await fetch(server.url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream',
+        },
         signal: controller.signal,
         body: JSON.stringify({
           jsonrpc: '2.0',
@@ -263,20 +266,36 @@ export async function invokeDownstreamMcpTool(
           params: { name: toolName, arguments: args },
         }),
       });
-      clearTimeout(timer);
       const text = await res.text();
+      const latencyMs = Math.max(1, Date.now() - start);
+      const contentType = res.headers.get('content-type') ?? '';
+      if (contentType.includes('application/json') && text.trim()) {
+        try {
+          const json = JSON.parse(text) as JsonRpcResponse;
+          if (json.error) {
+            return {
+              ok: false,
+              output: json.error.message ?? JSON.stringify(json.error),
+              latencyMs,
+            };
+          }
+        } catch {
+          // Fall through to raw text
+        }
+      }
       return {
         ok: res.ok,
         output: text.slice(0, 4000),
-        latencyMs: Math.max(1, Date.now() - start),
+        latencyMs,
       };
     } catch (err) {
-      clearTimeout(timer);
       return {
         ok: false,
         output: err instanceof Error ? err.message : String(err),
         latencyMs: Math.max(1, Date.now() - start),
       };
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -335,6 +354,10 @@ async function runStdioRpcSequence(
     }, timeoutMs);
 
     child.on('error', (err) => finish(err));
+    child.stdin.on('error', (err) => {
+      // Prevent uncaught EPIPE when downstream process exits before reading stdin
+      if (!settled) finish(err);
+    });
 
     const rl = readline.createInterface({ input: child.stdout });
     rl.on('line', (line) => {
@@ -350,13 +373,23 @@ async function runStdioRpcSequence(
       }
     });
 
-    child.on('exit', (code) => {
+    rl.on('close', () => {
       if (!settled) {
-        finish(new Error(`MCP server exited before responding (code ${code ?? 'null'}).`));
+        finish(new Error('MCP server closed stdout before responding.'));
       }
     });
 
+    child.on('exit', (code) => {
+      // Defer rejection slightly so buffered stdout lines finish flowing through readline
+      setImmediate(() => {
+        if (!settled) {
+          finish(new Error(`MCP server exited before responding (code ${code ?? 'null'}).`));
+        }
+      });
+    });
+
     for (const msg of messages) {
+      if (settled || child.stdin.destroyed) break;
       child.stdin.write(`${JSON.stringify(msg)}\n`);
     }
   });
