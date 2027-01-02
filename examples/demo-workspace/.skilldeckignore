@@ -1,0 +1,10 @@
+# SkillDeck suppression rules (.skilldeckignore)
+# Format:
+#   <ruleId> [path=<glob>] [target=<name>] reason="<justification>" [expires=YYYY-MM-DD] [author=<name>]
+# Rules missing a reason are rejected (fail-closed). Expired rules emit a warning and stop applying.
+
+# Active suppression: keep legacy demo skill lacking explicit activation cues for routing baselines
+SD007 path="examples/demo-workspace/.codex/skills/monolithic-legacy-audit/**" reason="Legacy audit fixture kept intentionally for baseline routing demos" expires=2027-12-31 author=skilldeck-maintainers
+
+# Example expired rule: emits IGNORE-EXPIRED warning in scan, SARIF, JUnit & JSON without hiding SD104
+SD104 path="examples/demo-workspace/.mcp.json" reason="Temporary demo @latest pin allowance" expires=2026-01-01 author=skilldeck-maintainers

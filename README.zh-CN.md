@@ -1,4 +1,4 @@
-# Skill Deck (`skill-deck` v0.4.0)
+# Skill Deck (`skill-deck` v0.6.0)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white)](https://github.com/meat-daemon-404/skill-deck)
@@ -18,6 +18,9 @@
    - **7 大平台免疫库自动发现与联邦**：自动定位并联邦合并 DSH、Claude Code、Cursor、Codex、ZCode、Windsurf 与 Gemini CLI 的 SQLite 抗体库（`discoverAgentImmuneStores`、`federateAgentImmuneRules`）。
    - **项目级 DNA 疫苗锁文件编译与校验**：支持生成、校验并应用 `.immune/vaccine.lock.json`（`compileVaccineLockfile`、`verifyVaccineLockfile`、`applyVaccineLockfile`），内置 SHA-256 完整性防篡改校验。
    - **执行前爆炸半径拦截器**：在工具调用落盘前通过 `preflightCheckToolCall` 计算 0–100 爆炸半径风险分（`allow` / `warn` / `rewrite` / `block`），对高危操作自动给出无损安全改写命令。
+4. **可审计的 `.skilldeckignore` 规则抑制与门禁导出（`packages/core/src/ignore.ts`、`packages/core/src/gate-export.ts`）**
+   - 支持规则 ID/路径 glob、必填 `reason`（缺失即 fail-closed 拒绝）、过期日期 `expires=YYYY-MM-DD` 自动失效与 14 天临期告警，并完整写入 **SARIF 2.1.0**、**JUnit XML** 与 **JSON** 审计轨迹。
+   - 在线示例：[Audit HTML](https://meat-daemon-404.github.io/skill-deck/) · [SARIF 2.1.0](https://meat-daemon-404.github.io/skill-deck/skilldeck.sarif.json) · [JUnit XML](https://meat-daemon-404.github.io/skill-deck/skilldeck.junit.xml) · [`.skilldeckignore` 示例](https://meat-daemon-404.github.io/skill-deck/skilldeckignore.example)。
 
 ## 快速开始
 

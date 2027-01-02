@@ -1,4 +1,4 @@
-# Skill Deck (`skill-deck` v0.5.0)
+# Skill Deck (`skill-deck` v0.6.0)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white)](https://github.com/meat-daemon-404/skill-deck)
@@ -6,6 +6,7 @@
 [![Live Audit Report](https://img.shields.io/badge/Pages-Audit%20Report-4ec48b)](https://meat-daemon-404.github.io/skill-deck/)
 [![SARIF 2.1.0](https://img.shields.io/badge/Pages-SARIF%202.1.0-6ea8fe)](https://meat-daemon-404.github.io/skill-deck/skilldeck.sarif.json)
 [![JUnit XML](https://img.shields.io/badge/Pages-JUnit%20XML-e0a94c)](https://meat-daemon-404.github.io/skill-deck/skilldeck.junit.xml)
+[![.skilldeckignore](https://img.shields.io/badge/Pages-.skilldeckignore-b892ff)](https://meat-daemon-404.github.io/skill-deck/skilldeckignore.example)
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
@@ -35,7 +36,21 @@
    - Exposed via `skilldeck diff baseline.json candidate.json [--format text|markdown|json]` and `POST /api/policy/diff`.
 8. **SARIF 2.1.0 & JUnit XML Security-Gate Exporters (`packages/core/src/gate-export.ts`)**
    - Emits GitHub Code Scanning **SARIF 2.1.0** (`skilldeck scan --demo --format sarif --out skilldeck.sarif.json`) and CI-compatible **JUnit XML** (`skilldeck scan --demo --format junit --out skilldeck.junit.xml`) covering lint issues, Agent-Immune static findings/quarantined skills, and MCP tool schema compliance (`--strict` exits non-zero on errors/quarantines).
-   - Live demo artifacts published on GitHub Pages: [Audit HTML](https://meat-daemon-404.github.io/skill-deck/) · [Audit Markdown](https://meat-daemon-404.github.io/skill-deck/audit-report.md) · [SARIF 2.1.0](https://meat-daemon-404.github.io/skill-deck/skilldeck.sarif.json) · [JUnit XML](https://meat-daemon-404.github.io/skill-deck/skilldeck.junit.xml) · [`.sdpack` Bundle](https://meat-daemon-404.github.io/skill-deck/demo.sdpack).
+   - Live demo artifacts published on GitHub Pages: [Audit HTML](https://meat-daemon-404.github.io/skill-deck/) · [Audit Markdown](https://meat-daemon-404.github.io/skill-deck/audit-report.md) · [SARIF 2.1.0](https://meat-daemon-404.github.io/skill-deck/skilldeck.sarif.json) · [JUnit XML](https://meat-daemon-404.github.io/skill-deck/skilldeck.junit.xml) · [Scan JSON](https://meat-daemon-404.github.io/skill-deck/skilldeck.scan.json) · [`.skilldeckignore` Sample](https://meat-daemon-404.github.io/skill-deck/skilldeckignore.example) · [`.sdpack` Bundle](https://meat-daemon-404.github.io/skill-deck/demo.sdpack).
+9. **Audited `.skilldeckignore` Suppressions (`packages/core/src/ignore.ts`)**
+   - Supports rule ID globs (`SD007`, `IMM-*`, `*`), POSIX path globs (`path="skills/legacy/**"`), target filters, **required `reason="..."`** (fail-closed if omitted), optional `author=`, and **`expires=YYYY-MM-DD`** expiry dates.
+   - Emits explicit diagnostics when rules are missing a reason (`IGNORE-MISSING-REASON`), have invalid/expired dates (`IGNORE-INVALID-EXPIRES` / `IGNORE-EXPIRED`), or are expiring within 14 days (`IGNORE-EXPIRING-SOON`). Expired rules automatically stop applying!
+   - Auto-discovered during `scan`, `lint`, and `immune` (override with `--ignore <file>` or `--no-ignore`), and recorded directly in **SARIF 2.1.0** (`suppressions` + `toolExecutionNotifications`), **JUnit XML** (`skilldeck.suppressions` suite), and **JSON** (`suppressions` audit trail).
+
+### Sample `.skilldeckignore`
+
+```text
+# Active suppression: ruleId + path glob + required reason + expiry date
+SD007 path="examples/demo-workspace/.codex/skills/monolithic-legacy-audit/**" reason="Legacy audit fixture kept intentionally for baseline routing demos" expires=2027-12-31 author=skilldeck-maintainers
+
+# Expired rule: emits IGNORE-EXPIRED warning and stops hiding SD104
+SD104 path="examples/demo-workspace/.mcp.json" reason="Temporary demo @latest pin allowance" expires=2026-01-01 author=skilldeck-maintainers
+```
 
 ## Runtime Firewall Benchmark (1,000 Checks)
 
@@ -81,8 +96,9 @@ node packages/cli/dist/cli.js audit --demo --format html --out ./audit-report.ht
 node packages/cli/dist/cli.js pack --demo --out ./demo.sdpack
 node packages/cli/dist/cli.js verify-pack ./demo.sdpack
 node packages/cli/dist/cli.js scan --demo --json > ./baseline.json
-node packages/cli/dist/cli.js scan --demo --format sarif --out ./skilldeck.sarif.json
+node packages/cli/dist/cli.js scan --demo --ignore examples/demo-workspace/.skilldeckignore --format sarif --out ./skilldeck.sarif.json
 node packages/cli/dist/cli.js scan --demo --format junit --out ./skilldeck.junit.xml
+node packages/cli/dist/cli.js scan --demo --no-ignore
 node packages/cli/dist/cli.js diff ./baseline.json ./baseline.json --format markdown
 node scripts/bench-immune.mjs
 ```

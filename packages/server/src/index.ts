@@ -307,7 +307,7 @@ export function createSkillDeckServer(options: ServerOptions = {}): http.Server 
         sendJson(res, 200, {
           ok: true,
           service: 'skilldeck-server',
-          version: '0.5.0',
+          version: '0.6.0',
           defaultMode,
           demoWorkspaceExists: fs.existsSync(demoWorkspacePath),
         });

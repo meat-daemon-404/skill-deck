@@ -1,10 +1,25 @@
+import type { IgnoreAuditTrail, SuppressedFindingRecord } from './ignore.js';
 import type { ImmuneFinding, LintIssue, WorkspaceReport } from './types.js';
 import type { SchemaValidationReport } from './schema-validator.js';
 
 export interface SecurityGateExportInput {
   report: WorkspaceReport;
   schemaReport?: SchemaValidationReport;
+  ignoreAudit?: IgnoreAuditTrail;
   toolVersion?: string;
+}
+
+export interface SarifSuppression {
+  kind: 'external';
+  status: 'accepted';
+  justification: string;
+}
+
+export interface SarifNotification {
+  level: 'error' | 'warning' | 'note';
+  message: { text: string };
+  descriptor: { id: string };
+  properties?: Record<string, unknown>;
 }
 
 export interface SarifRuleDescriptor {
@@ -25,6 +40,7 @@ export interface SarifResult {
       region: { startLine: number };
     };
   }>;
+  suppressions?: SarifSuppression[];
   properties: Record<string, unknown>;
 }
 
@@ -41,6 +57,10 @@ export interface SarifReport {
       };
     };
     results: SarifResult[];
+    invocations?: Array<{
+      executionSuccessful: boolean;
+      toolExecutionNotifications: SarifNotification[];
+    }>;
     properties: {
       mode: WorkspaceReport['mode'];
       generatedAt: string;
@@ -50,6 +70,10 @@ export interface SarifReport {
       mcpServerCount: number;
       quarantineSkillCount: number;
       schemaComplianceScore: number;
+      suppressedCount?: number;
+      expiredIgnoreRules?: number;
+      staleIgnoreRules?: number;
+      ignoreDiagnosticsCount?: number;
     };
   }>;
 }
@@ -89,7 +113,7 @@ function mapImmuneLevel(severity: ImmuneFinding['severity']): 'error' | 'warning
  * Agent-Immune static findings, and optional MCP tool schema compliance issues.
  */
 export function buildSecuritySarif(input: SecurityGateExportInput): SarifReport {
-  const { report, schemaReport, toolVersion = '0.5.1' } = input;
+  const { report, schemaReport, ignoreAudit, toolVersion = '0.6.0' } = input;
   const rulesMap = new Map<string, SarifRuleDescriptor>();
   const results: SarifResult[] = [];
 
@@ -224,6 +248,74 @@ export function buildSecuritySarif(input: SecurityGateExportInput): SarifReport 
     }
   }
 
+  const formatJustification = (s: SuppressedFindingRecord): string => {
+    const parts = [s.reason];
+    if (s.expires) parts.push(`expires: ${s.expires}`);
+    if (s.author) parts.push(`author: ${s.author}`);
+    if (s.stale) parts.push('EXPIRING_SOON');
+    return parts.join(' | ');
+  };
+
+  if (ignoreAudit) {
+    for (const s of ignoreAudit.suppressedFindings) {
+      const level =
+        s.severity === 'error' || s.severity === 'critical' || s.severity === 'high'
+          ? 'error'
+          : s.severity === 'warning' || s.severity === 'medium'
+            ? 'warning'
+            : 'note';
+      ensureRule(
+        s.ruleId,
+        s.ruleId,
+        s.message,
+        level,
+        s.source === 'schema-validator' ? 'mcp-schema' : s.source === 'agent-immune' ? 'security' : 'lint',
+        ['skilldeck', 'suppressed', s.source],
+      );
+      results.push({
+        ruleId: s.ruleId,
+        level,
+        message: { text: `[${s.targetName}] ${s.message}` },
+        locations: [
+          {
+            physicalLocation: {
+              artifactLocation: {
+                uri: normalizeArtifactUri(s.filePath, s.targetName),
+                uriBaseId: '%SRCROOT%',
+              },
+              region: { startLine: 1 },
+            },
+          },
+        ],
+        suppressions: [
+          {
+            kind: 'external',
+            status: 'accepted',
+            justification: formatJustification(s),
+          },
+        ],
+        properties: {
+          source: s.source,
+          targetName: s.targetName,
+          severity: s.severity,
+          suppressedByLine: s.suppressionLine,
+          suppressedExpires: s.expires ?? null,
+          suppressedStale: s.stale,
+        },
+      });
+    }
+  }
+
+  const notifications: SarifNotification[] = (ignoreAudit?.diagnostics ?? []).map((d) => ({
+    level: d.severity === 'error' ? 'error' : 'warning',
+    descriptor: { id: d.code },
+    message: { text: `${d.line > 0 ? `.skilldeckignore:${d.line}: ` : ''}${d.message}` },
+    properties: {
+      sourcePath: ignoreAudit?.sourcePath ?? null,
+      line: d.line,
+    },
+  }));
+
   return {
     $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
     version: '2.1.0',
@@ -238,6 +330,16 @@ export function buildSecuritySarif(input: SecurityGateExportInput): SarifReport 
           },
         },
         results,
+        ...(notifications.length > 0
+          ? {
+              invocations: [
+                {
+                  executionSuccessful: true,
+                  toolExecutionNotifications: notifications,
+                },
+              ],
+            }
+          : {}),
         properties: {
           mode: report.mode,
           generatedAt: report.generatedAt,
@@ -247,6 +349,14 @@ export function buildSecuritySarif(input: SecurityGateExportInput): SarifReport 
           mcpServerCount: report.summary.mcpServerCount,
           quarantineSkillCount: report.summary.quarantineSkillCount,
           schemaComplianceScore: schemaReport?.complianceScore ?? 100,
+          ...(ignoreAudit
+            ? {
+                suppressedCount: ignoreAudit.suppressedCount,
+                expiredIgnoreRules: ignoreAudit.rulesExpired,
+                staleIgnoreRules: ignoreAudit.rulesStale,
+                ignoreDiagnosticsCount: ignoreAudit.diagnostics.length,
+              }
+            : {}),
         },
       },
     ],
@@ -265,8 +375,8 @@ export function buildSecuritySarifJson(input: SecurityGateExportInput): string {
  * workspace lint checks, MCP secret hygiene, and tool schema compliance.
  */
 export function buildSecurityJunitXml(input: SecurityGateExportInput): string {
-  const { report, schemaReport } = input;
-  const suites: Array<{ name: string; tests: number; failures: number; xml: string }> = [];
+  const { report, schemaReport, ignoreAudit } = input;
+  const suites: Array<{ name: string; tests: number; failures: number; skipped: number; xml: string }> = [];
 
   // Suite 1: Agent-Immune skill verdicts
   const immuneCases: string[] = [];
@@ -292,6 +402,7 @@ export function buildSecurityJunitXml(input: SecurityGateExportInput): string {
     name: 'skilldeck.agent_immune',
     tests: report.immune.skillReports.length,
     failures: immuneFailures,
+    skipped: 0,
     xml:
       `  <testsuite name="skilldeck.agent_immune" tests="${report.immune.skillReports.length}" failures="${immuneFailures}" errors="0" skipped="0">\n` +
       (immuneCases.length ? `${immuneCases.join('\n')}\n` : '') +
@@ -324,6 +435,7 @@ export function buildSecurityJunitXml(input: SecurityGateExportInput): string {
     name: 'skilldeck.lint',
     tests: lintCases.length,
     failures: lintFailures,
+    skipped: 0,
     xml:
       `  <testsuite name="skilldeck.lint" tests="${lintCases.length}" failures="${lintFailures}" errors="0" skipped="0">\n` +
       `${lintCases.join('\n')}\n` +
@@ -357,6 +469,7 @@ export function buildSecurityJunitXml(input: SecurityGateExportInput): string {
       name: 'skilldeck.schema',
       tests: schemaCases.length,
       failures: schemaFailures,
+      skipped: 0,
       xml:
         `  <testsuite name="skilldeck.schema" tests="${schemaCases.length}" failures="${schemaFailures}" errors="0" skipped="0">\n` +
         `${schemaCases.join('\n')}\n` +
@@ -364,11 +477,45 @@ export function buildSecurityJunitXml(input: SecurityGateExportInput): string {
     });
   }
 
+  // Suite 4: .skilldeckignore suppressions & diagnostics audit trail
+  if (ignoreAudit && (ignoreAudit.suppressedFindings.length > 0 || ignoreAudit.diagnostics.length > 0)) {
+    const supCases: string[] = [];
+    let supSkipped = 0;
+    for (const s of ignoreAudit.suppressedFindings) {
+      supSkipped += 1;
+      const meta = `Suppressed (${s.source}) line ${s.suppressionLine}: ${s.reason}${s.expires ? ` (expires: ${s.expires})` : ''}`;
+      supCases.push(
+        `    <testcase classname="skilldeck.suppressions" name="${escapeXml(`${s.ruleId} [${s.targetName}]`)}" time="0.001">\n` +
+          `      <skipped message="${escapeXml(meta)}" />\n` +
+          `    </testcase>`,
+      );
+    }
+    for (const d of ignoreAudit.diagnostics) {
+      const tcName = `${d.code} [line ${d.line}]`;
+      supCases.push(
+        `    <testcase classname="skilldeck.suppressions.diagnostics" name="${escapeXml(tcName)}" time="0.001">\n` +
+          `      <system-out>${escapeXml(d.message)}</system-out>\n` +
+          `    </testcase>`,
+      );
+    }
+    suites.push({
+      name: 'skilldeck.suppressions',
+      tests: supCases.length,
+      failures: 0,
+      skipped: supSkipped,
+      xml:
+        `  <testsuite name="skilldeck.suppressions" tests="${supCases.length}" failures="0" errors="0" skipped="${supSkipped}">\n` +
+        `${supCases.join('\n')}\n` +
+        `  </testsuite>`,
+    });
+  }
+
   const totalTests = suites.reduce((sum, s) => sum + s.tests, 0);
   const totalFailures = suites.reduce((sum, s) => sum + s.failures, 0);
+  const totalSkipped = suites.reduce((sum, s) => sum + s.skipped, 0);
   return (
     `<?xml version="1.0" encoding="UTF-8"?>\n` +
-    `<testsuites name="SkillDeck Security Gate" tests="${totalTests}" failures="${totalFailures}" errors="0">\n` +
+    `<testsuites name="SkillDeck Security Gate" tests="${totalTests}" failures="${totalFailures}" errors="0" skipped="${totalSkipped}">\n` +
     `${suites.map((s) => s.xml).join('\n')}\n` +
     `</testsuites>\n`
   );

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   analyzeWorkspaceAsync,
+  applySkilldeckIgnore,
   buildSdpack,
   buildSecurityAuditHtml,
   buildSecurityAuditMarkdown,
@@ -13,14 +14,18 @@ import {
   diffPolicySnapshots,
   executeWorkflowGraph,
   exportBundle,
+  findSkilldeckIgnoreFile,
   formatPolicyDiffMarkdown,
+  loadSkilldeckIgnoreFile,
   probeLlmEndpoint,
   readAndVerifySdpackFile,
   runSuperAgentToolLoop,
   simulatePromptRouting,
   writeSdpackFile,
   type ExportTarget,
+  type IgnoreAuditTrail,
   type OpenAiToolDef,
+  type ParsedIgnoreFile,
   type ScanOptions,
 } from '@skilldeck/core';
 import { HUB_META_TOOLS, SkillDeckHub, startStdioMcpHubServer } from '@skilldeck/hub';
@@ -65,6 +70,7 @@ const VALUE_FLAGS = new Set([
   'model',
   'format',
   'max-token-delta',
+  'ignore',
 ]);
 
 function parseArgs(argv: string[]): ParsedArgs {
@@ -166,7 +172,7 @@ function buildScanOptionsFromFlags(flags: ParsedArgs['flags']): ScanOptions {
 
 function printHelp(): void {
   console.log(`
-${c.bold('SkillDeck CLI')} ${c.dim('v0.5.0')} — Local-first SuperAgent Control Tower, MCP Hub & Agent-Immune Shield
+${c.bold('SkillDeck CLI')} ${c.dim('v0.6.0')} — Local-first SuperAgent Control Tower, MCP Hub & Agent-Immune Shield
 
 ${c.bold('USAGE')}
   skilldeck <command> [options]
@@ -175,6 +181,8 @@ ${c.bold('COMMANDS')}
   scan                  Scan Agent Skills (Antigravity/Claude/Cursor/Codex/DSH/ZCode) & MCP configs
     --format <fmt>      text, json, sarif, or junit (default: text)
     --out <file>        Write SARIF/JUnit/JSON report to file
+    --ignore <file>     Apply explicit .skilldeckignore suppression file (auto-discovered by default)
+    --no-ignore         Disable .skilldeckignore suppression loading
     --strict            Exit non-zero if errors or quarantined skills are detected
   lint                  Audit spec compliance, broken links, and hardcoded secrets
   immune                Run dual-layer Agent-Immune audit (ToxicSkills + agent-immune SQLite/JSONL pitfall antibodies)
@@ -349,7 +357,44 @@ async function main(): Promise<void> {
   }
 
   const scanOpts = buildScanOptionsFromFlags(flags);
-  const report = await analyzeWorkspaceAsync(scanOpts);
+  const rawReport = await analyzeWorkspaceAsync(scanOpts);
+
+  let loadedIgnore: ParsedIgnoreFile | null = null;
+  if (!flags['no-ignore'] && (command === 'scan' || command === 'lint' || command === 'immune')) {
+    if (typeof flags.ignore === 'string' && flags.ignore.trim()) {
+      loadedIgnore = loadSkilldeckIgnoreFile(flags.ignore);
+    } else if (flags.ignore === true) {
+      throw new Error('Error: --ignore requires a file path, e.g. --ignore .skilldeckignore');
+    } else {
+      const candidateRoots = scanOpts.paths ? [...scanOpts.paths] : [process.cwd()];
+      const discovered = findSkilldeckIgnoreFile(candidateRoots);
+      if (discovered) {
+        loadedIgnore = loadSkilldeckIgnoreFile(discovered);
+      }
+    }
+  }
+
+  let report = rawReport;
+  let ignoreAudit: IgnoreAuditTrail | undefined;
+  const hubForGate = command === 'scan' ? new SkillDeckHub() : null;
+  let schemaReport = hubForGate ? hubForGate.validateHubSchemas() : undefined;
+
+  if (loadedIgnore) {
+    const applied = applySkilldeckIgnore({
+      report: rawReport,
+      schemaReport,
+      ignore: loadedIgnore,
+    });
+    report = applied.filteredReport;
+    schemaReport = applied.filteredSchemaReport;
+    ignoreAudit = applied.auditTrail;
+
+    for (const d of ignoreAudit.diagnostics) {
+      const tag = d.severity === 'error' ? c.red(d.code) : c.yellow(d.code);
+      const loc = d.line > 0 ? `.skilldeckignore:${d.line}` : '.skilldeckignore';
+      console.error(`  ${tag} [${loc}] ${d.message}`);
+    }
+  }
 
   if (command === 'scan') {
     const rawFormat = asJson
@@ -362,12 +407,11 @@ async function main(): Promise<void> {
     }
 
     if (rawFormat === 'sarif' || rawFormat === 'junit') {
-      const hub = new SkillDeckHub();
-      const schemaReport = hub.validateHubSchemas();
+      const activeSchemaReport = schemaReport ?? new SkillDeckHub().validateHubSchemas();
       const output =
         rawFormat === 'sarif'
-          ? buildSecuritySarifJson({ report, schemaReport })
-          : buildSecurityJunitXml({ report, schemaReport });
+          ? buildSecuritySarifJson({ report, schemaReport: activeSchemaReport, ignoreAudit })
+          : buildSecurityJunitXml({ report, schemaReport: activeSchemaReport, ignoreAudit });
       if (typeof flags.out === 'string' && flags.out.trim()) {
         const dest = path.resolve(flags.out);
         fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -378,7 +422,7 @@ async function main(): Promise<void> {
       }
       if (
         Boolean(flags.strict) &&
-        (report.summary.errorCount > 0 || report.summary.quarantineSkillCount > 0 || !schemaReport.valid)
+        (report.summary.errorCount > 0 || report.summary.quarantineSkillCount > 0 || !activeSchemaReport.valid)
       ) {
         process.exitCode = 1;
       }
@@ -386,7 +430,8 @@ async function main(): Promise<void> {
     }
 
     if (rawFormat === 'json') {
-      const serialized = `${JSON.stringify(report, null, 2)}\n`;
+      const payload = ignoreAudit ? { ...report, suppressions: ignoreAudit } : report;
+      const serialized = `${JSON.stringify(payload, null, 2)}\n`;
       if (typeof flags.out === 'string' && flags.out.trim()) {
         const dest = path.resolve(flags.out);
         fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -416,11 +461,15 @@ async function main(): Promise<void> {
         `MCP Servers: ${c.bold(String(report.summary.mcpServerCount))}  |  ` +
         `Always-On: ${c.bold(report.budget.totalAlwaysOnTokens.toLocaleString())}t`,
     );
+    const supNote = ignoreAudit
+      ? `  |  Suppressed: ${c.cyan(String(ignoreAudit.suppressedCount))}` +
+        (ignoreAudit.rulesExpired > 0 ? c.yellow(` (${ignoreAudit.rulesExpired} expired)`) : '')
+      : '';
     console.log(
       `Issues: ${c.red(`${report.summary.errorCount} errors`)}, ` +
         `${c.yellow(`${report.summary.warningCount} warnings`)}  |  ` +
         `Quarantined Skills: ${c.red(String(report.summary.quarantineSkillCount))}  |  ` +
-        `Pitfall Antibodies (agent-immune): ${c.cyan(String(report.immune.agentImmuneBridge.activePitfallCount))}\n`,
+        `Pitfall Antibodies (agent-immune): ${c.cyan(String(report.immune.agentImmuneBridge.activePitfallCount))}${supNote}\n`,
     );
     return;
   }
